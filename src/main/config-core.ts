@@ -8,36 +8,14 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type PetMode = 'rest' | 'roam' | 'follow';
-export type PetScale = 2 | 3 | 4 | 6;
-export type RoamSpeed = 'slow' | 'normal' | 'fast';
-export type PetPersonality = 'gentle' | 'lively' | 'aloof';
-export type NaturalFrequency = 'low' | 'normal' | 'high';
+import type { PetConfig } from '../shared/pet-config';
 
-export interface PetConfig {
-  configVersion: 1;
-  scale: PetScale;
-  mode: PetMode;
-  roamSpeed: RoamSpeed;
-  paused: boolean;
-  x: number | null;
-  y: number | null;
-  /** 1 = right, -1 = left; artwork itself faces left */
-  facing: 1 | -1;
-  autostart: boolean;
-  alwaysOnTop: boolean;
-  displayId: number | null;
-  batterySaver: boolean;
-  petName: string;
-  personality: PetPersonality;
-  bubblesEnabled: boolean;
-  randomChatter: boolean;
-  naturalEnabled: boolean;
-  naturalFrequency: NaturalFrequency;
-}
+export type { NaturalFrequency, PetConfig, PetMode, PetPersonality, PetScale, RoamSpeed } from '../shared/pet-config';
+
+export const CURRENT_CONFIG_VERSION = 1;
 
 export const DEFAULT_CONFIG: PetConfig = {
-  configVersion: 1,
+  configVersion: CURRENT_CONFIG_VERSION,
   scale: 3,
   mode: 'rest',
   roamSpeed: 'normal',
@@ -56,6 +34,32 @@ export const DEFAULT_CONFIG: PetConfig = {
   naturalEnabled: true,
   naturalFrequency: 'low',
 };
+
+const CONFIG_MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
+  // v0 had no explicit version. Its facing convention and missing fields are
+  // normalised by coerceConfig after the version marker is added.
+  0: (raw) => ({ ...raw, configVersion: CURRENT_CONFIG_VERSION }),
+};
+
+/** Upgrade recognised config versions, rejecting files from a newer schema. */
+export function migrateConfig(raw: unknown): PetConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_CONFIG };
+  const record = raw as Record<string, unknown>;
+  const version = typeof record.configVersion === 'number' &&
+    Number.isInteger(record.configVersion) && record.configVersion >= 0
+    ? record.configVersion
+    : 0;
+  if (version > CURRENT_CONFIG_VERSION) {
+    throw new Error(`Unsupported config version: ${record.configVersion}`);
+  }
+  let migrated = record;
+  for (let from = version; from < CURRENT_CONFIG_VERSION; from++) {
+    const migrate = CONFIG_MIGRATIONS[from];
+    if (!migrate) throw new Error(`Missing config migration: ${from} -> ${from + 1}`);
+    migrated = migrate(migrated);
+  }
+  return coerceConfig(migrated);
+}
 
 /** Coerce untyped/old JSON into the current schema without trusting its content. */
 export function coerceConfig(raw: unknown): PetConfig {
@@ -96,7 +100,7 @@ export interface ConfigLoadResult {
 }
 
 function readConfig(file: string): PetConfig {
-  return coerceConfig(JSON.parse(readFileSync(file, 'utf8')));
+  return migrateConfig(JSON.parse(readFileSync(file, 'utf8')));
 }
 
 function preserveCorrupt(file: string): void {

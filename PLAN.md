@@ -55,7 +55,7 @@
 
 ---
 
-## 2. 当前技术架构（v0.4.0 开发版）
+## 2. 当前技术架构（v0.4.1）
 
 ```
 desktop-pet/
@@ -64,8 +64,10 @@ desktop-pet/
 │  │  ├─ main.ts            生命周期、透明小窗、托盘、显示器、电源与 IPC
 │  │  ├─ config.ts          Electron 配置路径、运行时 Store 与防抖
 │  │  ├─ config-core.ts     配置校验、版本迁移、原子保存、备份与损坏恢复
+│  │  ├─ test-probe.ts      自动化行为探针（仅测试模式按需加载）
 │  │  ├─ settings-probe.ts  设置中心真实 IPC 与结果反馈专项
 │  │  └─ preload.ts         contextBridge 最小能力桥
+│  ├─ shared/               主进程与渲染层共享配置类型
 │  ├─ renderer/
 │  │  ├─ renderer.ts        帧循环、手势、绘制、轮廓和性能探针
 │  │  └─ core/              帧加载、动画时钟、行为/物理、像素遮罩与台词
@@ -81,7 +83,7 @@ desktop-pet/
 ```ts
 new BrowserWindow({
   transparent: true, frame: false, resizable: false, skipTaskbar: true,
-  alwaysOnTop: true, hasShadow: false, focusable: false,
+  alwaysOnTop: true, hasShadow: false, focusable: true,
   webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
 });
 // Windows 原生透明区域穿透；失败时恢复完整窗口，不启用全局忽略鼠标。

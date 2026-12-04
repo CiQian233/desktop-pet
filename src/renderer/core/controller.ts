@@ -505,8 +505,12 @@ export class PetController {
   }
 
   private enforceEdges(): void {
-    const minX = this.area.x + this.spriteW * 0.2;
-    const maxX = this.area.x + this.area.width - this.spriteW * 0.2;
+    // Throws and falls must obey the same full-sprite bounds as dragging and
+    // roaming. Using a fraction of the sprite width here let the artwork extend
+    // past the work area until the next clamp.
+    const halfW = this.spriteW / 2;
+    const minX = this.area.x + halfW;
+    const maxX = this.area.x + this.area.width - halfW;
     if (this.x < minX) {
       this.x = minX;
       this.vx = Math.abs(this.vx);

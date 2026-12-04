@@ -1,6 +1,6 @@
 {
   "name": "desktop-pet",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "像素风桌面宠物 · 以我家三花猫为形象基底",
   "main": "dist/main/main.js",
@@ -15,15 +15,16 @@
     "check:text:negative": "node scripts/check-text-negative.mjs",
     "audit:assets": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/check-sprite-assets.ps1",
     "audit:transitions": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/check-transitions.ps1",
+    "audit:deps": "npm audit --audit-level=high --registry=https://registry.npmjs.org",
     "check": "npm run check:text && npm run check:text:negative",
     "smoke": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",
     "verify": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1",
-    "test:unit": "npm run build && node --test scripts/config-core.test.mjs",
+    "test:unit": "npm run build && node --test scripts/config-core.test.mjs scripts/controller.test.mjs scripts/animator.test.mjs scripts/dialogue.test.mjs",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
     "build": "npm run check:text && npm run sync:assets && npm run typecheck && node scripts/fix-esm-imports.mjs",
-    "watch": "tsc -p tsconfig.main.json --watch",
+    "watch": "npm run build && node scripts/watch-types.mjs",
     "start": "npm run build && electron .",
-    "dev": "electron .",
+    "dev": "npm run build && electron .",
     "pack:portable": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1 -Target portable",
     "pack:installer": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1 -Target installer",
     "pack:all": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/pack.ps1 -Target all"
@@ -40,7 +41,9 @@
     },
     "@electron/universal": {
       "minimatch": "11.0.9"
-    }
+    },
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.2"
   },
   "build": {
     "appId": "com.desktop-pet.calico",

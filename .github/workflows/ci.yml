@@ -23,13 +23,19 @@ jobs:
       - name: Install Electron runtime
         timeout-minutes: 5
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/electron-install.ps1 -UseOfficialMirror
+      - name: Dependency audit
+        run: npm run audit:deps
+      - name: Sprite and transition audits
+        run: |
+          npm run audit:assets
+          npm run audit:transitions
       - name: Text guard with negative self-test
         run: |
           npm run check:text
           npm run check:text:negative
       - name: Build
         run: npm run build
-      - name: Config core unit tests
+      - name: Unit tests
         run: npm run test:unit
       - name: Smoke test
         timeout-minutes: 5
@@ -37,3 +43,6 @@ jobs:
       - name: Full behaviour matrix
         timeout-minutes: 10
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1
+      - name: Windows native shape hit test
+        timeout-minutes: 5
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-native-shape.ps1

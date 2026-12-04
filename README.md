@@ -2,7 +2,7 @@
 
 一只安静的像素风三花猫，住在 Windows 桌面上。Electron + TypeScript 实现，支持待机、自由漫游、鼠标跟随、摸头、双击和拖拽抛掷。
 
-当前版本：**0.4.0**，新增设置中心、可关闭的气泡台词和七种经用户选型的自然动作。完整安装包与便携版已构建并完成本机发布验收。
+当前版本：**0.4.1**，完成依赖安全、运动边界、IPC 权限、主进程拆分、日志恢复、配置迁移和测试门禁优化。完整安装包与便携版已构建并完成本机发布验收。
 
 ## 下载与运行
 
@@ -10,12 +10,12 @@
 
 | 形式 | 文件 | 适合场景 |
 | --- | --- | --- |
-| 便携版 | `dist/portable/CalicoPet-portable-0.4.0.exe` | 免安装，双击即用 |
-| 完整安装包 | `dist/installer/CalicoPet-setup-0.4.0.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
+| 便携版 | `dist/portable/CalicoPet-portable-0.4.1.exe` | 免安装，双击即用 |
+| 完整安装包 | `dist/installer/CalicoPet-setup-0.4.1.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
 
 安装包默认不需要管理员权限。两种形式共用同一套功能；便携版不会在 exe 旁写配置，配置仍保存在当前用户目录中。
 
-GitHub 下载：[CalicoPet v0.4.0 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v0.4.0)。校验文件位于 `dist/release-v040/SHA256SUMS.txt`，并随 Release 上传。
+GitHub 下载：[CalicoPet v0.4.1 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v0.4.1)。校验文件位于 `dist/release-v041/SHA256SUMS.txt`，并随 Release 上传。
 
 当前发布物为**未签名**（NotSigned），Windows 可能显示 SmartScreen“未知发布者”；可使用 SHA-256 核对下载完整性。
 
@@ -61,7 +61,7 @@ Windows 上通过原生窗口形状让透明区域向后方窗口穿透；猫身
 - 电池供电且开启省电时，运动更新目标从 60Hz 降为 30Hz。
 - 渲染进程异常退出时，一分钟内最多自动恢复两次。
 
-配置保存在 `%APPDATA%\CalicoPet\pet-config.json`，并维护 `pet-config.json.bak` 已知良好备份。主配置损坏时会从备份恢复，损坏文件保留为带时间戳的 `.corrupt` 文件。测试使用独立配置目录，不读写真实用户配置。
+配置保存在 `%APPDATA%\CalicoPet\pet-config.json`，并维护 `pet-config.json.bak` 已知良好备份。主配置损坏时会从备份恢复，损坏文件保留为带时间戳的 `.corrupt` 文件。运行日志保存在同目录的 `pet.log`，超过 1 MB 时会截断重写；测试使用独立配置目录，不读写真实用户配置。
 
 ## 从源码运行
 
@@ -77,22 +77,26 @@ npm run dev
 ```powershell
 npm run build          # TypeScript 构建与资源同步
 npm run check          # 源码文本与敏感路径检查
-npm run test:unit      # 配置迁移、原子保存和损坏恢复单元测试
+npm run test:unit      # 配置、控制器、动画器与台词单元测试
+npm run audit:deps     # 官方 registry 依赖安全审计
 npm run audit:assets   # 全部 103 帧边界、调色板、轮廓、引用与过渡阈值
 npm run audit:transitions # 原 83 张选定关键帧原生/六倍源图哈希保留检查
 npm run smoke          # 启动、自检、退出
 npm run verify         # 完整行为矩阵
+npm run watch          # 主进程与渲染进程 TypeScript 并发 watch
 npm run pack:all       # 便携版 + NSIS 安装包
 ```
 
 `verify` 会启动真实 Electron 窗口。也可用 `scripts/verify-behaviour.ps1 -Only <用例名>` 运行单项；`scripts/verify-native-shape.ps1` 使用 Windows `WindowFromPoint` 验证原生命中。矩阵会逐项写入 `results/<用例>.json`、`summary.json` 和 `summary.txt`。
 
-当前开发链为 Electron 45.4.1、electron-builder 26.18.0、TypeScript 5.9.3；官方 npm audit 为 0 条已知公告。升级只完成开发与运行回归，未制作 v0.4.0 安装包或便携版。
+当前开发链为 Electron 45.4.1、electron-builder 26.18.0、TypeScript 5.9.3；构建链固定使用 `cross-spawn 7.1.2` 与 `tar 8.1.2`，官方 npm audit 为 0 条已知公告。
 
 ## 项目结构
 
 ```text
 src/main/                 主进程、托盘、配置及各窗口 preload 安全桥
+src/main/test-probe.ts    仅在自动化运行时按需加载的行为探针
+src/shared/               主进程与渲染层共享的配置类型
 src/renderer/             渲染、动画、行为、输入与像素遮罩
 src/settings/             独立设置中心
 src/bubble/               独立穿透气泡窗口
@@ -108,7 +112,7 @@ changelog/                当前及后续版本更新日志，命名为 vX.Y.Z.m
 
 ## 验证与边界
 
-v0.4.0 已通过配置核心 **4/4**、开发版及便携发布内容 **34/34** 行为矩阵、103 帧素材与过渡保留审计、Windows 原生命中、便携启动与临时目录清理，以及安装版安装/启动/卸载验收。详见 `changelog/v0.4.0.md`、`docs/PROJECT_LOG.md` 和 `dist/release-v040/verification-summary.json`。v0.3.2 的发布验收记录继续保留在 `docs/CHANGELOG_v0.3.2.md`。
+v0.4.1 已通过单元测试 **12/12**、开发版及便携发布内容 **34/34** 行为矩阵、103 帧素材与过渡保留审计、Windows 原生命中、便携启动与临时目录清理，以及安装版隔离安装/启动/卸载验收；官方依赖审计为 **0 条公告**。详见 `changelog/v0.4.1.md` 和 `dist/release-v041/verification-summary.json`。
 
 本机自动环境只有一块物理显示器，真实双屏热插拔、混合 DPI，以及真实拔电、锁屏和休眠仍需硬件人工验收；相关自动测试覆盖坐标策略和受控状态切换。自动更新尚未实现。
 

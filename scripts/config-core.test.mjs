@@ -9,6 +9,7 @@ const {
   DEFAULT_CONFIG,
   coerceConfig,
   loadConfigFile,
+  migrateConfig,
   saveConfigFile,
 } = core;
 
@@ -56,6 +57,15 @@ test('legacy config is migrated and invalid values are rejected', () => {
   assert.equal(out.x, null);
   assert.equal(coerceConfig({ scale: 99 }).scale, DEFAULT_CONFIG.scale);
   assert.equal(coerceConfig(null).mode, DEFAULT_CONFIG.mode);
+});
+
+test('legacy configs migrate and future schemas are rejected', () => {
+  const migrated = migrateConfig({ scale: 4, mode: 'roam', facing: -1 });
+  assert.equal(migrated.configVersion, 1);
+  assert.equal(migrated.scale, 4);
+  assert.equal(migrated.mode, 'roam');
+  assert.equal(migrated.facing, -1);
+  assert.throws(() => migrateConfig({ configVersion: 2 }), /Unsupported config version/);
 });
 
 test('atomic save round-trips and creates a known-good backup', (t) => {

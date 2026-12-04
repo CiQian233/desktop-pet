@@ -228,6 +228,14 @@ async function boot(): Promise<void> {
   layoutCanvas();
   wireIpc();
   wireInput();
+  window.addEventListener('beforeunload', () => {
+    if (!pet) return;
+    window.pet.flushPosition({
+      x: Math.round(pet.visualX),
+      y: Math.round(pet.visualY),
+      facing: pet.facing,
+    });
+  });
   // Introspection hooks stay out of normal builds. Smoke/behaviour runs opt in
   // through main's `testMode`, so packaged users never get a global API that can
   // drive drags or mutate config from the page.
@@ -641,7 +649,7 @@ function persistPosition(immediate = false): void {
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   const write = () => {
     persistTimer = null;
-    void window.pet.patch({
+    window.pet.setPosition({
       x: Math.round(pet.visualX),
       y: Math.round(pet.visualY),
       facing: pet.facing,
@@ -1401,5 +1409,6 @@ function publishDiagnostics(): void {
 
 boot().catch((err) => {
   console.error('[pet] 启动失败:', err);
+  window.pet.reportError(err instanceof Error ? err.stack ?? err.message : String(err));
   document.title = '桌宠启动失败';
 });
