@@ -2,7 +2,7 @@
 
 > 这份日志记录**每一步对话做了什么、决定了什么、产出在哪**，供后续对话读取，避免重复摸索。
 > 追加规则：每次对话结束前，在「§5 变更时间线」表格追加一行，并在对应小节更新状态。
-> 最后更新：2026-12-05 · 会话 24（v0.4.2：不改功能的优化与体积精简，已打包并本机验收，尚未提交与上传，§4aa）
+> 最后更新：2026-12-05 · 会话 24（v0.4.2：不改功能的优化与体积精简，已打包、本机验收并发布 GitHub，§4aa）
 
 ---
 
@@ -150,7 +150,7 @@
 - ✅ **v0.3.2 双产物已完成本地验收**：便携版矩阵 31/31；安装包静默安装/冒烟/卸载通过；SHA-256 与 blockmap 已生成
 - ✅ **v0.3.2 已发布 GitHub**：`main` 已包含源码与公开项目日志，Release 四个附件均为 uploaded，远端 exe SHA-256 与本地一致
 - ✅ **v0.4.0、v0.4.1 已发布 GitHub**（v0.4.1 于 2026-12-04，此前未在本日志留档，见 §5）
-- ✅ **v0.4.2 已打包并完成本机验收，尚未提交、尚未上传 GitHub**（详见 §4aa）：单元测试 **25/25**、开发版与便携版行为矩阵各 **36/36**、Windows 原生命中、冒烟、安装版隔离安装/启动/卸载全部通过；产物在 `dist/portable/`、`dist/installer/`，证据在 `dist/release-v042/`，更新日志在 `changelog/v0.4.2.md`
+- ✅ **v0.4.2 已发布 GitHub**（2026-12-05，提交与 tag `47295ea`，详见 §4aa）：单元测试 **25/25**、开发版与便携版行为矩阵各 **36/36**、Windows 原生命中、冒烟、安装版隔离安装/启动/卸载全部通过；`main` 的 CI 首次全部通过；Release 附件 4 个均为 uploaded，远端 SHA-256 与本地一致；证据在 `dist/release-v042/`，更新日志在 `changelog/v0.4.2.md`
 - ⬜ M3 插件宿主　⬜ M4 功能插件　⬜ M5 打磨分发
 
 ### 会话 7 复核结果（2026-09-10，跨会话接手时实测，详见 §4l）
@@ -890,7 +890,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 
 ### 4aa. v0.4.2：不改功能的优化与体积精简（会话 24，2026-12-05）
 
-用户先要求全面理解项目并提出优化点，随后要求：**按建议完成优化、不加新功能、完成后自行运行测试，并把“不影响功能的体积精简”纳入考虑**；最后指示以 **v0.4.2** 打包，便携版与安装包分别放入 `dist/portable/` 与 `dist/installer/`，更新日志写入 `changelog/v0.4.2.md`，以便稍后上传 GitHub，并清理本次任务产生的过程产物。本轮**没有提交、没有推送、没有创建 tag 或 Release**（等用户指示）。版本号由 0.4.1 升到 0.4.2 只改了 `package.json` 与 `package-lock.json` 的根版本字段（锁文件与 HEAD 仅差 2 个字节），依赖完全未动。已发布的三个 v0.4.1 产物经 SHA-256 与 `dist/release-v041/SHA256SUMS.txt` 逐一核对未变，旧版本文件保留在原位。v0.4.1 本身（2026-12-04，提交与 tag `0abea45`，Release 四个附件已上传）此前未在本日志留档，已在 §5 补一行。另外给 `scripts/pack.ps1` 加了 `-OutRoot`，可在不覆盖已发布同名产物的其它目录试打包。
+用户先要求全面理解项目并提出优化点，随后要求：**按建议完成优化、不加新功能、完成后自行运行测试，并把“不影响功能的体积精简”纳入考虑**；最后指示以 **v0.4.2** 打包，便携版与安装包分别放入 `dist/portable/` 与 `dist/installer/`，更新日志写入 `changelog/v0.4.2.md`，以便稍后上传 GitHub，并清理本次任务产生的过程产物。打包与本机验收完成后，用户指示“上传 GitHub，对照已发布的内容对应更新，不多上传多的内容”，发布过程与结果见本节末尾的 ⑩。版本号由 0.4.1 升到 0.4.2 只改了 `package.json` 与 `package-lock.json` 的根版本字段（锁文件与 HEAD 仅差 2 个字节），依赖完全未动。已发布的三个 v0.4.1 产物经 SHA-256 与 `dist/release-v041/SHA256SUMS.txt` 逐一核对未变，旧版本文件保留在原位。v0.4.1 本身（2026-12-04，提交与 tag `0abea45`，Release 四个附件已上传）此前未在本日志留档，已在 §5 补一行。另外给 `scripts/pack.ps1` 加了 `-OutRoot`，可在不覆盖已发布同名产物的其它目录试打包。
 
 **① 动画与移动一致**（新增 `src/renderer/core/idle-scheduler.ts`）。空闲行为原先散在渲染器里，有几处互相打架：眨眼是坐姿动作，猫走动时会“边走边眨眼”；摸头、生气、落地压扁播放期间猫继续走；打盹只看“距上次互动的时间”，漫游的猫每走到停顿点就打盹、跟随的猫一到达就睡。现在把“何时眨眼、打盹、醒来、闲聊、做随机动作”抽成纯逻辑调度器（注入时钟与定时器，可在假时钟上单测）：眨眼只在静坐时播放，猫一动立即取消（`Animator.cancelTransient`）；反应与自然动作播放期间控制器停步（`animBusy`，重力不受影响）；打盹看“猫自身静止且无人互动约 26 秒”。单测从 4 个文件 12 项增到 5 个文件 **25 项**（`scripts/idle-scheduler.test.mjs` 10 项）。单测当场抓到一个真实缺陷：成功眨眼后下一次被按 2 秒重试间隔重新排程，猫会每 2 秒眨一次。行为矩阵新增 `anim-travel`（真实 Electron 中检查：走路中强制眨眼被取消、摸头冻结位置随后恢复、漫游停顿点绝不打盹、原地模式照常打盹），正反向都验证过；断言最初要求“停顿至少持续 1 秒”，而停顿只有 0.5–1.6 秒，在便携版上偶发失败，改为“至少采样 6 秒且确认到停顿”后稳定。
 
@@ -917,6 +917,13 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 **⑨ 依赖审计现状**。官方 registry 现报 **12 条公告**（低危 4、中危 8，无 high/critical），v0.4.1 发布时为 0 条。全部位于打包工具链（electron-builder 及其依赖 `glob`、`minimatch 11.0.9`、`rimraf`、`temp`、`@electron/asar`），均为 devDependencies，不进入应用产物。本轮按要求未改依赖，`package-lock.json` 未动；`npm run audit:deps` 的 high 门禁仍通过。修复（`npm audit fix`，对应 electron-builder 26.18.0 → 26.18.1）与随之而来的重新打包验收建议作为独立步骤进行。
 
 **明确没做的**：跟随模式的光标轮询方式（收益可忽略）；ESLint/Prettier（应单独做一次改动）；工作区里与本轮无关的未提交内容（63 个 `preview/frames/{chibi,real,retro}` 的删除和一个与本仓库无关的本地文件）原样未动，也不纳入本次发布的提交；依赖未调整（见 ⑨）。
+
+**⑩ 发布到 GitHub**（按用户指示，对照 v0.4.1 的发布方式）：
+- 提交范围：只含 v0.4.2 相关的 38 个文件（31 个修改、7 个新增），提交 `47295ea`（`chore: release v0.4.2 optimizations`）。
+- `main` 的 CI（run `47488248605`）**全部通过**：这是 v0.4.0、v0.4.1 两次在“Sprite and transition audits”步骤失败之后第一次跑绿，行为矩阵在云端 163 秒跑完 36 项。
+- Release `v0.4.2`：标题 `CalicoPet v0.4.2`，正文为 `changelog/v0.4.2.md`，附件 4 个（便携版、安装包、blockmap、`SHA256SUMS.txt`），与 v0.4.1 的附件种类一一对应；tag 指向 `47295ea`。GitHub API 返回的附件 SHA-256 摘要与本地文件、`SHA256SUMS.txt` 逐项一致。
+- tag 触发的 Release 工作流（run `47488682596`）在创建 Release 后几秒内取消，只执行到 Set up job，没有任何云端产物上传。此前它一直在审计步骤失败，所以这个问题没有暴露过；修好审计后它会一路走到发布步骤，用云端构建的产物覆盖同名附件并多传一个 `SHA256SUMS-v0.4.2.txt`。
+- 随后以 `docs: finalize v0.4.2 release [skip ci]` 把本日志和 changelog 里的 CI 描述更新为实际结果，并同步修正 Release 正文。
 
 **走过的弯路**（避免重复）：① 以为“弹菜单前临时 `setFocusable(true)`”就够，实测菜单关不掉，必须显式 `focus()`；② 菜单关闭后立即 `setFocusable(false)` 看似更干净，实测会把前台推给任意窗口；③ 真实输入脚本里用“最近输入距今的毫秒数”判断有没有人在用电脑是错的——脚本自己注入的点击同样会刷新这个时间，必须比较“最近一次输入的时间戳”是否等于自己注入的那一次；④ 原生命中测试此前取“进程的第一个可见窗口”，会取到启动时冒出的气泡窗口，改为按猫窗口的宽高比挑选；⑤ 用 shell 内联脚本给 `.ps1` 打补丁时反斜杠会被吃掉，补丁脚本应落在仓库之外的独立 `.js` 文件里。
 
@@ -988,7 +995,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 | 2026-11-21 | 22 | **按授权执行全部优化**：修携带边界、气泡尾部/时段、真实保存与自启反馈、自然动作预览/频率、20张过渡帧、探针模块化和增量测试证据；升级 Electron45/builder26，官方audit归零；当前14组103帧，仍不打包不上传 | `src/**`, `tools/**`, `scripts/**`, `art/sprites/chibi-hd/**`, `changelog/v0.4.0.md`（详见 §4y） |
 | 2026-11-21 | 23 | **v0.4.0 双产物构建验收与发布**：日志统一迁移 `changelog/vX.Y.Z.md`；清理自引用并适配 builder26；便携内容矩阵34/34，便携启动/临时目录、安装/启动/卸载及快捷方式清理通过；生成SHA-256并上传GitHub Release | `changelog/**`, `scripts/pack.ps1`, `dist/release-v040/**`, `dist/portable/CalicoPet-portable-0.4.0.exe`, `dist/installer/CalicoPet-setup-0.4.0.exe`（详见 §4z） |
 | 2026-12-04 | — | **v0.4.1 发布**（补记；本日志此前未记录，内容以 `changelog/v0.4.1.md` 为准）：构建链依赖安全、运动边界与 IPC 权限、主进程与测试探针拆分、日志恢复、配置迁移、测试门禁；提交与 tag `0abea45` | `changelog/v0.4.1.md`, `src/main/test-probe.ts`, `dist/release-v041/**` |
-| 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已打包并本机验收，未提交、未上传）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
+| 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已发布 GitHub：提交与 tag `47295ea`，`main` 的 CI 首次全绿，Release 4 个附件）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
 
 > **会话归属存疑**：会话 5 与 6 的精确切分无从考证（会话原文不可读，见 §4l），
 > 上表按内容归并；时间线与结论本身均来自 §4g–§4k 与代码实测。
@@ -1026,5 +1033,5 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 - **硬件人工验收**：真实双屏热插拔、混合 DPI、真实拔电/锁屏/休眠仍需人工覆盖；自动测试使用受控状态与单屏环境。
 - **依赖公告**：2026-12-05 官方 audit 报 12 条（低危 4、中危 8，无 high/critical），全部在 electron-builder 工具链的 devDependencies 里；`npm run audit:deps` 的 high 门禁仍通过。建议单独执行 `npm audit fix`（或升级 electron-builder），然后重新打包并验收，不要与本轮改动混在一起。
 - **真实输入专项**：`scripts/verify-focus.ps1` 只在键鼠空闲 30 秒后才开始运行，改动焦点或菜单逻辑后应手动跑一次；退出码 0 通过、1 失败或被打断、3 因电脑在使用中而跳过。v0.4.2 的最终版本还没有完整跑过一次，建议离开键鼠时补跑：`powershell -File scripts/verify-focus.ps1`。
-- **上传 v0.4.2**：用户已指示上传，并要求只提交与本次发布对应的内容（§4aa“明确没做的”里那两项无关的未提交内容不纳入）。做法沿用 v0.4.0/v0.4.1：只提交 v0.4.2 相关文件并推送 `main` → 等 `main` 的 CI 结束 → 以同一提交创建 Release（标题 `CalicoPet v0.4.2`，正文用 `changelog/v0.4.2.md`）→ 上传本机验收过的便携版、安装包、blockmap 与 `SHA256SUMS.txt` 共 4 个附件。注意：创建 Release 会同时创建 tag，从而触发 Release 工作流；此前它一直在审计步骤失败（基线文件在被 gitignore 的 `dist/` 里，本次已修），修好后它会一路走到发布步骤，用云端构建的产物覆盖同名附件并多传一个 `SHA256SUMS-v0.4.2.txt`，所以必须在创建 Release 后立即取消该次运行（v0.3.2 当时也是这么做的）。
+- **Release 工作流需要一次决定**：v0.4.2 已按 v0.4.1 的方式发布（见 §4aa ⑩）。`release.yml` 由 `v*` tag 触发，审计修好后现在能跑通，会在发布步骤用云端构建的产物覆盖手动上传的同名附件，并多传 `SHA256SUMS-v0.4.2.txt`、在正文后追加自动生成的说明，所以每次这样发布都得手动取消它（v0.3.2、v0.4.2 都是如此）。后续二选一：让云端工作流成为唯一发布路径（用它构建的产物和校验文件），或把它的发布步骤改成只在手动触发时执行。本轮按“不多上传”的要求没有改工作流。
 - **代码签名**：产物未签名，Windows SmartScreen 首次运行会有提示。需要证书才能消除。
