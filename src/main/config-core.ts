@@ -13,6 +13,8 @@ import type { PetConfig } from '../shared/pet-config';
 export type { NaturalFrequency, PetConfig, PetMode, PetPersonality, PetScale, RoamSpeed } from '../shared/pet-config';
 
 export const CURRENT_CONFIG_VERSION = 1;
+/** the pet's name is shown in the bubble header; longer input is cut to this */
+export const PET_NAME_MAX_LENGTH = 12;
 
 export const DEFAULT_CONFIG: PetConfig = {
   configVersion: CURRENT_CONFIG_VERSION,
@@ -79,7 +81,7 @@ export function coerceConfig(raw: unknown): PetConfig {
   if (typeof r.alwaysOnTop === 'boolean') out.alwaysOnTop = r.alwaysOnTop;
   if (typeof r.displayId === 'number' && Number.isFinite(r.displayId)) out.displayId = r.displayId;
   if (typeof r.batterySaver === 'boolean') out.batterySaver = r.batterySaver;
-  if (typeof r.petName === 'string' && r.petName.trim()) out.petName = r.petName.trim().slice(0, 12);
+  if (typeof r.petName === 'string' && r.petName.trim()) out.petName = r.petName.trim().slice(0, PET_NAME_MAX_LENGTH);
   if (r.personality === 'gentle' || r.personality === 'lively' || r.personality === 'aloof') {
     out.personality = r.personality;
   }

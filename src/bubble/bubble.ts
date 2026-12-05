@@ -1,11 +1,5 @@
-export {};
+import type { BubbleBridge } from '../shared/ipc';
 
-interface BubblePayload { name: string; text: string; kind: string; period: string }
-interface BubblePlacement { placement: 'above' | 'below'; tailX: number }
-interface BubbleBridge {
-  onShow(cb: (payload: BubblePayload) => void): void;
-  onPlacement(cb: (placement: BubblePlacement) => void): void;
-}
 declare global { interface Window { bubble: BubbleBridge } }
 
 const PERIOD_LABEL: Record<string, string> = {

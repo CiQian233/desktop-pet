@@ -10,6 +10,7 @@ import {
 } from './config-core';
 
 export type { PetConfig, PetMode, PetScale, RoamSpeed, PetPersonality, NaturalFrequency } from './config-core';
+export { PET_NAME_MAX_LENGTH } from './config-core';
 
 function configPath(): string {
   return join(app.getPath('userData'), 'pet-config.json');

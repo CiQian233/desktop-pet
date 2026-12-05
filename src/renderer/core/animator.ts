@@ -73,6 +73,20 @@ export class Animator {
     this.ch.persistent = true;
   }
 
+  /**
+   * Cut a transient reaction short and return to the base animation now.
+   *
+   * Used when something cheaper and more important comes up: a blink (a seated
+   * pose) must end the moment the cat sets off walking. A held pose is not
+   * touched -- only releaseOverride() ends a drag.
+   */
+  cancelTransient(): void {
+    if (!this.ch.override || this.ch.persistent) return;
+    this.ch.override = null;
+    this.ch.index = 0;
+    this.ch.elapsed = 0;
+  }
+
   /** release a held pose and return to the base animation */
   releaseOverride(): void {
     if (!this.ch.override || !this.ch.persistent) return;

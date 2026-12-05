@@ -1,7 +1,8 @@
 import { SpriteAtlas } from './core/atlas';
 import { Animator } from './core/animator';
-import { PetController, TUNING } from './core/controller';
+import { PetController } from './core/controller';
 import { chooseDialogue, type DialogueKind, type DialogueLine } from './core/dialogue';
+import { IdleScheduler, type IdleHost, type IdleSnapshot } from './core/idle-scheduler';
 import type { FrameInfo, PetConfig } from './config-types';
 
 const META_URL = 'sprites/pet.json';
@@ -81,6 +82,12 @@ let maskW = 0;
 let maskH = 0;
 let maskKey = '';
 let shapeKey = '';
+/** the mask the native window shape was last built from (see syncWindowShape) */
+let shapeMask: Uint8Array | null = null;
+
+function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  return a !== null && b !== null && a.length === b.length && a.every((cell, index) => cell === b[index]);
+}
 let shapeRectCount = 0;
 let shapeRevision = 0;
 /** scratch canvas for mask rasterisation, reused across rebuilds */
@@ -240,9 +247,9 @@ async function boot(): Promise<void> {
   // through main's `testMode`, so packaged users never get a global API that can
   // drive drags or mutate config from the page.
   if (frame.testMode) installTestHook();
-  scheduleIdleLife();
-  scheduleRandomChatter();
-  scheduleNaturalActions(true);
+  idle = new IdleScheduler(idleHost, { testMode, fastIdle });
+  idle.start(cfg);
+  idle.setRunning(!cfg.paused && activityActive);
   if (!testMode || frame.forceGreet) {
     if (atlas.anims.has('greet')) playNatural('greet');
     if (!testMode) window.setTimeout(() => showDialogue('startup'), 1400);
@@ -319,26 +326,47 @@ function applyScale(): void {
 }
 
 // ---------------------------------------------------------------------------
-// idle life: blink now and then, doze off when nothing happens for a while
+// idle life: blink now and then, doze off when nothing happens for a while.
+//
+// The rules live in core/idle-scheduler and are unit-tested on a fake clock;
+// this section only wires them to the animator, the bubble and the frame loop.
 // ---------------------------------------------------------------------------
 
-let lastInteraction = performance.now();
+const dialogueStats = { shown: 0, lastKind: '', lastPeriod: '' };
+const naturalStats = { played: 0, last: '' };
 
-function scheduleIdleLife(): void {
-  const blinkIn = TUNING.blinkEveryMs * (0.6 + Math.random() * 0.9);
-  setTimeout(() => {
-    // an idle blink must not interrupt a held pose (the cat being carried):
-    // playTransient() also refuses, this just avoids the pointless call
-    if (!cfg.paused && !anim.isTransient) {
-      anim.playTransient('blink');
-      wakeLoop();
-    }
-    scheduleIdleLife();
-  }, blinkIn);
-}
+/** what the cat is doing right now, in the terms the scheduler understands */
+const idleSnapshot = (): IdleSnapshot => ({
+  paused: cfg.paused,
+  active: activityActive,
+  dragging,
+  moving: pet.isMoving,
+  base: anim.ch.base,
+  transient: anim.isTransient,
+  held: anim.isHeld,
+});
 
-let chatterTimer: number | null = null;
-const dialogueStats = { shown: 0, lastKind: '', lastPeriod: '', randomScheduled: false };
+const idleHost: IdleHost<number> = {
+  state: idleSnapshot,
+  now: () => performance.now(),
+  random: () => Math.random(),
+  setTimer: (callback, ms) => window.setTimeout(callback, ms),
+  clearTimer: (timer) => window.clearTimeout(timer),
+  hasAnim: (key) => atlas.anims.has(key),
+  blink: () => {
+    anim.playTransient('blink');
+    wakeLoop();
+  },
+  chatter: () => showDialogue(Math.random() < 0.5 ? 'time' : 'random'),
+  natural: () => {
+    const choices = NATURAL_RANDOM_KEYS.filter((key) => atlas.anims.has(key));
+    if (choices.length > 0) playNatural(choices[Math.floor(Math.random() * choices.length)]);
+  },
+  wake: () => playNatural('wakeUp'),
+};
+
+/** created in boot(), once the test-mode switches are known */
+let idle: IdleScheduler<number>;
 
 function showDialogue(kind: DialogueKind, hour?: number): DialogueLine | null {
   if (!cfg.bubblesEnabled || cfg.paused || !activityActive) return null;
@@ -351,28 +379,6 @@ function showDialogue(kind: DialogueKind, hour?: number): DialogueLine | null {
   return line;
 }
 
-function scheduleRandomChatter(): void {
-  if (chatterTimer !== null) {
-    window.clearTimeout(chatterTimer);
-    chatterTimer = null;
-  }
-  dialogueStats.randomScheduled = false;
-  // Automated runs trigger exact lines through the test hook instead of waiting.
-  if (testMode || !cfg.randomChatter || !cfg.bubblesEnabled) return;
-  const delay = 180_000 + Math.random() * 120_000;
-  dialogueStats.randomScheduled = true;
-  chatterTimer = window.setTimeout(() => {
-    chatterTimer = null;
-    if (!cfg.paused && activityActive && !dragging && !pet.isMoving && !anim.isTransient) {
-      showDialogue(Math.random() < 0.5 ? 'time' : 'random');
-    }
-    scheduleRandomChatter();
-  }, delay);
-}
-
-let naturalTimer: number | null = null;
-let wakeTimer: number | null = null;
-const naturalStats = { played: 0, last: '', randomScheduled: false, enabled: true, frequency: 'low' };
 const NATURAL_RANDOM_KEYS = ['stretch', 'groom', 'scratch', 'lieDown', 'roll'];
 
 function playNatural(key: string): boolean {
@@ -384,35 +390,15 @@ function playNatural(key: string): boolean {
   return true;
 }
 
-function scheduleNaturalActions(first: boolean): void {
-  if (naturalTimer !== null) {
-    window.clearTimeout(naturalTimer);
-    naturalTimer = null;
-  }
-  naturalStats.randomScheduled = false;
-  naturalStats.enabled = cfg.naturalEnabled;
-  naturalStats.frequency = cfg.naturalFrequency;
-  // Automated runs trigger exact actions through the real preview/test paths;
-  // production scheduling is disabled only when the user turns randomness off.
-  if (testMode || !cfg.naturalEnabled) return;
-  const timing = {
-    low: { first: 22_000, firstJitter: 8_000, next: 75_000, nextJitter: 45_000 },
-    normal: { first: 15_000, firstJitter: 7_000, next: 45_000, nextJitter: 30_000 },
-    high: { first: 8_000, firstJitter: 6_000, next: 25_000, nextJitter: 20_000 },
-  }[cfg.naturalFrequency];
-  const delay = first
-    ? timing.first + Math.random() * timing.firstJitter
-    : timing.next + Math.random() * timing.nextJitter;
-  naturalStats.randomScheduled = true;
-  naturalTimer = window.setTimeout(() => {
-    naturalTimer = null;
-    const choices = NATURAL_RANDOM_KEYS.filter((key) => atlas.anims.has(key));
-    if (!cfg.paused && activityActive && !dragging && !pet.isMoving && !anim.isTransient &&
-        anim.ch.base === 'sit' && choices.length > 0) {
-      playNatural(choices[Math.floor(Math.random() * choices.length)]);
-    }
-    scheduleNaturalActions(false);
-  }, delay);
+/** diagnostics: the natural-action counters plus the current schedule */
+function naturalDiag() {
+  return {
+    played: naturalStats.played,
+    last: naturalStats.last,
+    randomScheduled: idle.naturalScheduled,
+    enabled: cfg.naturalEnabled,
+    frequency: cfg.naturalFrequency,
+  };
 }
 
 /** true during the "inhale" half of an idle cycle (drives the tiny breath scaling) */
@@ -430,22 +416,9 @@ function updateBaseAnim(): void {
     anim.setBase('walk');
     return;
   }
-  const idleFor = performance.now() - lastInteraction;
-  anim.setBase(idleFor > TUNING.sleepAfterMs ? 'sleep' : 'sit');
-  if (idleFor > TUNING.sleepAfterMs && atlas.anims.has('wakeUp')) {
-    if (wakeTimer === null) {
-      wakeTimer = window.setTimeout(() => {
-        wakeTimer = null;
-        if (!cfg.paused && activityActive && anim.ch.base === 'sleep' && !anim.isTransient) {
-          lastInteraction = performance.now();
-          playNatural('wakeUp');
-        }
-      }, fastIdle ? 60 : 18_000 + Math.random() * 12_000);
-    }
-  } else if (wakeTimer !== null) {
-    window.clearTimeout(wakeTimer);
-    wakeTimer = null;
-  }
+  // doze only after being STILL and left alone for a while: a roaming or
+  // following cat is never idle, however long ago the last click was
+  anim.setBase(idle.sleepy() ? 'sleep' : 'sit');
   // breathe once per base-animation cycle while sitting still
   breathing = !pet.paused && (anim.ch.cycles & 1) === 1;
 }
@@ -463,7 +436,7 @@ let activityResets = 0;
 
 function receiveTrayPat(): void {
   if (cfg.paused || !activityActive) return;
-  lastInteraction = performance.now();
+  idle.noteInteraction();
   pet.pat();
   wakeLoop();
 }
@@ -480,12 +453,9 @@ function wireIpc(): void {
     cfg = next;
     pet.paused = next.paused;
     pet.mode = next.mode;
-    if (next.randomChatter !== prev.randomChatter || next.bubblesEnabled !== prev.bubblesEnabled) {
-      scheduleRandomChatter();
-    }
-    if (next.naturalEnabled !== prev.naturalEnabled || next.naturalFrequency !== prev.naturalFrequency) {
-      scheduleNaturalActions(true);
-    }
+    idle.applySettings(next);
+    // a paused pet has no idle life to schedule
+    idle.setRunning(!next.paused && activityActive);
     if (next.scale !== prev.scale) {
       pet.setScale(next.scale);
       applyScale();
@@ -502,7 +472,7 @@ function wireIpc(): void {
   window.pet.onNaturalPreview((key) => {
     // Explicit previews are user interaction: update idle timing and use the same
     // Animator path as automatic actions, without changing the random schedule.
-    lastInteraction = performance.now();
+    idle.noteInteraction();
     playNatural(key);
   });
 
@@ -574,6 +544,8 @@ function wireIpc(): void {
   window.pet.onActivity((active) => {
     if (activityActive === active) return;
     activityActive = active;
+    // hidden / locked / suspended: nothing can animate, so no blink timer either
+    idle.setRunning(!cfg.paused && active);
     cancelPendingPress();
     cancelTap();
     if (dragging) finishDrag(false);
@@ -678,7 +650,7 @@ function beginDrag(x: number, y: number): boolean {
   if (cfg.paused || !activityActive) return false;
   if (!hitTest(x, y)) return false;
   inputStats.hit++;
-  lastInteraction = performance.now();
+  idle.noteInteraction();
   dragging = true;
   dragMoved = 0;
   // Grab offset against the sprite's VISUAL anchor (bottom-centre). The internal
@@ -733,7 +705,7 @@ function finishDrag(allowPat = true): void {
   // ground-line value used to restore the cat to the wrong place
   persistPosition();
   if (wasClick && allowPat) {
-    lastInteraction = performance.now();
+    idle.noteInteraction();
     pet.pat();
   }
 }
@@ -783,9 +755,9 @@ function installTestHook(): void {
     say: (kind: DialogueKind, hour?: number) => showDialogue(kind, hour),
     dialogueSample: (kind: DialogueKind, hour: number) => chooseDialogue(cfg, kind, new Date(2026, 0, 1, hour)),
     playNatural: (key: string) => playNatural(key),
-    naturalState: () => ({ ...naturalStats }),
+    naturalState: () => naturalDiag(),
     ageIdle: (ms: number) => {
-      lastInteraction = performance.now() - ms;
+      idle.ageIdle(ms);
       wakeLoop(true);
     },
     home: () => defaultHome(),
@@ -806,6 +778,8 @@ function installTestHook(): void {
       // 1 = facing right, -1 = facing left (the artwork itself faces left)
       facing: pet.facing,
       mode: pet.mode,
+      /** the controller is travelling this frame (walking or chasing) */
+      moving: pet.isMoving,
       windowRect,
       local: localAnchor(),
       stats: { ...inputStats },
@@ -867,7 +841,7 @@ function queueTap(p: { x: number; y: number }): void {
     Math.hypot(p.x - lastTapPos.x, p.y - lastTapPos.y) <= 10 * (window.devicePixelRatio || 1);
   if (isDouble) {
     cancelTap();
-    lastInteraction = now;
+    idle.noteInteraction();
     pet.anger();
     wakeLoop();
     return;
@@ -881,7 +855,7 @@ function queueTap(p: { x: number; y: number }): void {
     tapTimer = null;
     lastTapAt = 0;
     if (cfg.paused || !activityActive) return;
-    lastInteraction = performance.now();
+    idle.noteInteraction();
     pet.pat();
     wakeLoop();
   }, DOUBLE_TAP_MS);
@@ -900,6 +874,9 @@ function wireInput(): void {
   window.addEventListener('pointerdown', (e) => {
     if (testMode && e.isTrusted) return;
     inputStats.down++;
+    // in front from the first press, drag included (padding never reaches here:
+    // it is click-through)
+    window.pet.raise();
     if (e.button !== 0 || dragging || pendingPress) return;
     const p = screenPos(e);
     pointer = p;
@@ -1077,8 +1054,6 @@ function loop(now: number): void {
   // end here: otherwise `dragging` stays true and the pet stops taking clicks.
   if (dragging && now - lastDragAt > 1500) finishDrag(false);
 
-  if (!cfg.paused) updateBaseAnim();
-
   // Follow mode always uses the GLOBAL cursor, even if it has not moved for a
   // while. It must never fall back to window-local pointer events: those only
   // arrive while the cursor is over the pet window, and before the first real
@@ -1093,12 +1068,19 @@ function loop(now: number): void {
     pet.update(dt, {
       dragging,
       pointer: track,
-      pointerIdleMs: now - lastPointerMove,
       roamSpeed: cfg.roamSpeed,
+      // A reaction or natural action is playing: the controller holds its next
+      // step until it ends, so the cat never travels under another pose.
+      animBusy: anim.isTransient && !anim.isHeld && anim.ch.override !== 'blink',
     });
   } catch (err) {
     console.error('[pet] controller update failed:', err);
   }
+  // A blink is a seated pose too, but far too cheap to wait for: it ends the
+  // moment the cat sets off instead of sliding along with it.
+  if (anim.ch.override === 'blink' && pet.isMoving) anim.cancelTransient();
+  if (!cfg.paused) updateBaseAnim();
+  idle.tick();
   // measured, not assumed: reports what the frame actually did, which is what
   // makes the roam-speed presets testable
   petSpeed = dt > 0 ? Math.hypot(pet.visualX - beforeX, pet.visualY - beforeY) / dt : 0;
@@ -1257,9 +1239,13 @@ function syncWindowShape(metrics: { drawW: number; drawH: number; left: number; 
   if (!spriteMask) return;
   // Quantise deformation to 4 CSS px. The 2px safety margin covers the interval
   // so squash/breath cannot shave visible pixels between native region updates.
-  const key = `${maskKey}|${Math.round(metrics.drawW / 4)}|${Math.round(metrics.drawH / 4)}`;
-  if (key === shapeKey) return;
+  const key = `${pet.scale}|${Math.round(metrics.drawW / 4)}|${Math.round(metrics.drawH / 4)}`;
+  // The same silhouette needs no new native region, however many animation
+  // frames pass over it (sitting and breathing, for instance): compare the mask
+  // itself, not the frame it came from, and skip the IPC and the SetWindowRgn.
+  if (key === shapeKey && sameMask(shapeMask, spriteMask)) return;
   shapeKey = key;
+  shapeMask = spriteMask;
 
   const cellW = (metrics.drawW / pet.spriteW) * MASK_CELL;
   const cellH = (metrics.drawH / pet.spriteH) * MASK_CELL;
@@ -1394,10 +1380,11 @@ function publishDiagnostics(): void {
     wander: pet.wanderDebug,
     dialogue: {
       ...dialogueStats,
+      randomScheduled: idle.chatterScheduled,
       enabled: cfg.bubblesEnabled,
       randomEnabled: cfg.randomChatter,
     },
-    natural: { ...naturalStats },
+    natural: naturalDiag(),
     trace: trace.slice(-40),
     diagFrames,
     shape: { rectangles: shapeRectCount, revision: shapeRevision },

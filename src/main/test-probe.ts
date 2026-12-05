@@ -1,4 +1,4 @@
-import { powerMonitor, screen, type BrowserWindow, type Point, type Rectangle } from 'electron';
+import { BrowserWindow, powerMonitor, screen, type Menu, type Point, type Rectangle } from 'electron';
 import { writeFileSync } from 'node:fs';
 
 import type { ConfigStore, PetConfig, PetScale } from './config';
@@ -24,6 +24,7 @@ export interface ProbeContext {
   moveWindowToAnchor(x: number, y: number, seq?: number): void;
   currentWindowRect(): Rectangle;
   openSettingsWindow(): BrowserWindow;
+  openContextMenu(): Menu | null;
   ensureBubbleWindow(): BrowserWindow;
   patch(part: Partial<PetConfig>): PetConfig;
   togglePetVisibility(): void;
@@ -1010,6 +1011,130 @@ export async function runProbe(diag: SmokeDiag, ctx: ProbeContext): Promise<Reco
         ok: !!res && res.moving === 'walk' && res.resting !== 'walk' && res.stopped !== 'walk',
       },
     };
+  }
+
+  // "menu": the context menu is the only time the pet window may be
+  // activatable (see popupMenu in main.ts). Opening it makes the window
+  // activatable; closing it must not push the foreground onto whatever window
+  // comes next in Z order, so a window that still has the foreground keeps its
+  // activatability until it loses the foreground, and is non-activatable from
+  // then on. Whether the window does get the foreground depends on the
+  // desktop, so both outcomes are followed rather than assumed.
+  if (TEST_PROBE === 'menu') {
+    const pet = ctx.getWin();
+    if (!pet) throw new Error('no pet window');
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const state = () => ({ focusable: pet.isFocusable(), focused: pet.isFocused() });
+    const before = state();
+    const menu = ctx.openContextMenu();
+    await wait(500);
+    const open = state();
+    menu?.closePopup(pet);
+    await wait(500);
+    const closed = state();
+    // the user goes back to work in another window
+    const other = new BrowserWindow({ width: 160, height: 100, show: true, title: 'menu probe' });
+    other.loadURL('about:blank');
+    other.focus();
+    await wait(500);
+    const afterBlur = state();
+    const otherFocused = other.isFocused();
+    other.destroy();
+    const keptForeground = !open.focused || (closed.focused && closed.focusable);
+    const released = open.focused || !closed.focusable;
+    const ok = before.focusable === false && open.focusable === true && keptForeground && released &&
+      afterBlur.focusable === false && afterBlur.focused === false;
+    return { menuCheck: { before, open, closed, afterBlur, otherFocused, keptForeground, released, ok } };
+  }
+
+  // "travel": the animation state and the locomotion state must agree.
+  //   * a blink is a seated pose and must not ride along with a walking cat
+  //   * a reaction (pat) holds the cat's next step until it has played
+  //   * a roaming cat never dozes at a stop, however idle the user is
+  //   * the same doze clock still lets a resting cat fall asleep
+  // The unit tests cover the rules; this covers the frame loop that wires them.
+  if (TEST_PROBE === 'travel') {
+    const res = (await js(`(async () => {
+      const t = window.__petTest;
+      if (!t) return null;
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const patch = (part) => t.patch(part);
+      const pos = () => ({ x: t.info().pet.x, y: t.info().pet.y });
+      const moving = () => t.info().moving === true;
+      const still = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.01;
+      const waitMoving = async (limitMs) => {
+        for (let i = 0; i < limitMs / 50 && !moving(); i++) await wait(50);
+        return moving();
+      };
+
+      await patch({ mode: 'roam', roamSpeed: 'slow', paused: false });
+
+      // 1. a blink forced mid-walk is gone by the next frames
+      let blinkRides = null;
+      for (let attempt = 0; attempt < 6 && blinkRides === null; attempt++) {
+        if (!(await waitMoving(6000))) break;
+        t.playNatural('blink');
+        await wait(150);
+        if (!moving()) continue;
+        blinkRides = t.animState().override === 'blink';
+      }
+
+      // 2. a reaction freezes the position while it plays, then travel resumes
+      let reactionHolds = null;
+      let reactionResumes = null;
+      for (let attempt = 0; attempt < 6 && reactionHolds === null; attempt++) {
+        if (!(await waitMoving(6000))) break;
+        t.playNatural('pat');
+        await wait(150);
+        if (!moving() || t.animState().override !== 'pat') continue;
+        const from = pos();
+        await wait(500);
+        if (!moving() || t.animState().override !== 'pat') continue;
+        reactionHolds = still(from, pos());
+        for (let i = 0; i < 40 && t.animState().override !== null; i++) await wait(100);
+        await wait(350);
+        reactionResumes = !still(from, pos());
+      }
+
+      // 3. a roaming cat never dozes at a stop: age the clock by two minutes
+      //    and watch the stops between legs. A stop lasts 0.5-1.6 s, so 400 ms
+      //    of stillness is always observable; sampling continues for at least
+      //    6 s so that an incorrect doze has every chance to show up.
+      let dozesAtStop = null;
+      await patch({ roamSpeed: 'fast' });
+      if (await waitMoving(6000)) {
+        t.ageIdle(120000);
+        let stillSamples = 0;
+        let longestStop = 0;
+        dozesAtStop = false;
+        for (let i = 0; i < 150 && (i < 60 || longestStop < 4); i++) {
+          await wait(100);
+          stillSamples = moving() ? 0 : stillSamples + 1;
+          longestStop = Math.max(longestStop, stillSamples);
+          if (!moving() && t.animState().base === 'sleep') dozesAtStop = true;
+        }
+        if (longestStop < 4) dozesAtStop = null;
+      }
+
+      // 4. ... while a resting cat still falls asleep on the same clock
+      await patch({ mode: 'rest' });
+      t.ageIdle(27000);
+      let restDozes = false;
+      for (let i = 0; i < 20 && !restDozes; i++) {
+        await wait(100);
+        restDozes = t.animState().base === 'sleep';
+      }
+      return { blinkRides, reactionHolds, reactionResumes, dozesAtStop, restDozes };
+    })`)) as null | {
+      blinkRides: boolean | null;
+      reactionHolds: boolean | null;
+      reactionResumes: boolean | null;
+      dozesAtStop: boolean | null;
+      restDozes: boolean;
+    };
+    const ok = !!res && res.blinkRides === false && res.reactionHolds === true && res.reactionResumes === true &&
+      res.dozesAtStop === false && res.restDozes === true;
+    return { travelCheck: { ...res, ok } };
   }
 
   // "hitgrid": sweep the hit test across the whole window and report the screen

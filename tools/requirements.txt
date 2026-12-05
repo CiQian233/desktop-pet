@@ -1,0 +1,7 @@
+# Python dependencies of the scripts in this directory: the sprite generators
+# (re-exporting art) and the asset audits that CI runs on every push
+# (`npm run audit:assets`). The transition-preservation audit is stdlib-only.
+#
+#   python -m pip install -r tools/requirements.txt
+numpy>=2,<3
+Pillow>=11,<14

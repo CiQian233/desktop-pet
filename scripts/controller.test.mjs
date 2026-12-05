@@ -34,7 +34,6 @@ function throwAcrossArea(direction) {
     pet.update(1 / 60, {
       dragging: false,
       pointer: { x: 0, y: 0 },
-      pointerIdleMs: 0,
       roamSpeed: 'normal',
     });
     minLeft = Math.min(minLeft, pet.x - pet.spriteW / 2);
@@ -49,4 +48,54 @@ test('thrown pet stays fully inside both horizontal work-area edges', () => {
     assert.ok(minLeft >= area.x, `left edge crossed for direction ${direction}: ${minLeft}`);
     assert.ok(maxRight <= area.x + area.width, `right edge crossed for direction ${direction}: ${maxRight}`);
   }
+});
+
+test('travel waits for a reaction or natural action to finish', () => {
+  // A seated "pat" or a stretch used to slide across the screen: the position
+  // kept advancing while the animation played. The controller now holds.
+  // Pin the wander destination so "it moved" cannot depend on a lucky target.
+  const random = Math.random;
+  Math.random = () => 0.9;
+  try {
+    for (const mode of ['roam', 'follow']) {
+      const pet = createPet();
+      pet.mode = mode;
+      pet.restore(500, 780, 1);
+      const step = (animBusy) => pet.update(1 / 60, {
+        dragging: false,
+        pointer: { x: 900, y: 300 },
+        roamSpeed: 'normal',
+        animBusy,
+      });
+
+      step(true);
+      assert.equal(pet.isMoving, false, `${mode}: the cat must not set off under another pose`);
+      assert.deepEqual({ x: pet.x, y: pet.y }, { x: 500, y: 780 });
+
+      step(false);
+      step(false);
+      assert.equal(pet.isMoving, true, `${mode}: it sets off once the animation is done`);
+      assert.notDeepEqual({ x: pet.x, y: pet.y }, { x: 500, y: 780 });
+
+      const before = { x: pet.x, y: pet.y };
+      for (let i = 0; i < 30; i++) step(true);
+      assert.deepEqual({ x: pet.x, y: pet.y }, before, `${mode}: a leg under way pauses for the animation`);
+
+      step(false);
+      assert.notDeepEqual({ x: pet.x, y: pet.y }, before, `${mode}: and continues afterwards`);
+    }
+  } finally {
+    Math.random = random;
+  }
+});
+
+test('gravity is never held: a falling cat lands even while an animation plays', () => {
+  const pet = createPet();
+  pet.restore(500, 400, 1);
+  assert.equal(pet.onGround, false);
+  for (let i = 0; i < 60; i++) {
+    pet.update(1 / 60, { dragging: false, pointer: { x: 0, y: 0 }, roamSpeed: 'normal', animBusy: true });
+  }
+  assert.equal(pet.y, 800);
+  assert.equal(pet.onGround, true);
 });

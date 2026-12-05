@@ -1,37 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { PetConfig } from './config';
-
-export interface DisplayOption {
-  id: number;
-  label: string;
-  width: number;
-  height: number;
-  primary: boolean;
-}
-
-export interface PluginOption {
-  name: string;
-  hasManifest: boolean;
-}
-
-export interface SettingsState {
-  config: PetConfig;
-  version: string;
-  hidden: boolean;
-  displays: DisplayOption[];
-  plugins: PluginOption[];
-}
-
-export interface SettingsBridge {
-  getState(): Promise<SettingsState>;
-  patch(part: Partial<PetConfig>): Promise<PetConfig>;
-  close(): void;
-  toggleHidden(): void;
-  openPlugins(): Promise<string>;
-  openRepository(): Promise<void>;
-  previewNatural(key: string): Promise<void>;
-  onState(cb: (state: SettingsState) => void): void;
-}
+import type { SettingsBridge } from '../shared/ipc';
 
 const bridge: SettingsBridge = {
   getState: () => ipcRenderer.invoke('settings:get-state'),

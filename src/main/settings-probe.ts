@@ -63,6 +63,19 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
   const saveFailureReported = saveFailure.error.includes('保存失败') &&
     saveFailure.status.includes('保存失败') && !saveFailure.status.includes('已应用并保存');
 
+  // The name is the only free text field: a blank one must be refused and the
+  // page put back in sync with what is really stored, not reported as saved.
+  const nameBefore = store.all().petName;
+  const blankName = await settings.webContents.executeJavaScript(`(async () => {
+    const input = document.getElementById('setting-name');
+    input.value = '   ';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    return { status: document.getElementById('settings-status').textContent, shown: input.value };
+  })()`, true) as { status: string; shown: string };
+  const blankNameRefused = blankName.status.includes('名字不能为空') &&
+    store.all().petName === nameBefore && blankName.shown === nameBefore;
+
   const targetAutostart = !store.all().autostart;
   const autostartSuccess = await settings.webContents.executeJavaScript(`(async () => {
     const input = document.getElementById('setting-autostart');
@@ -94,7 +107,8 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
   const ok = expectedTabs.every((key) => report.tabs.includes(key) && report.pages.includes(key)) &&
     report.visiblePage === 'appearance' && report.changedScale !== report.beforeScale &&
     report.restoredScale === report.beforeScale && report.displayOptions >= 2 && report.version === app.getVersion() &&
-    report.successStatus.includes('已应用并保存') && saveFailureReported && autostartVerified && autostartFailureReported;
-  return { settingsCheck: { ...report, saveFailureReported, autostartVerified, autostartFailureReported,
-    saveFailure, autostartSuccess, autostartFailure, ok } };
+    report.successStatus.includes('已应用并保存') && saveFailureReported && blankNameRefused &&
+    autostartVerified && autostartFailureReported;
+  return { settingsCheck: { ...report, saveFailureReported, blankName, blankNameRefused, autostartVerified,
+    autostartFailureReported, saveFailure, autostartSuccess, autostartFailure, ok } };
 }

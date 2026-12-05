@@ -57,6 +57,11 @@ jobs:
       - name: Dependency audit
         run: npm run audit:deps
 
+      # numpy + Pillow for the asset audit; the transition audit reads its
+      # baseline from the repository (tools/baselines/), not from dist/.
+      - name: Install Python tools dependencies
+        run: python -m pip install --disable-pip-version-check -r tools/requirements.txt
+
       - name: Sprite and transition audits
         run: |
           npm run audit:assets
@@ -74,8 +79,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      # the build already ran above; test:unit would repeat it
       - name: Unit tests
-        run: npm run test:unit
+        run: npm run test:unit:only
 
       - name: Smoke test
         timeout-minutes: 5

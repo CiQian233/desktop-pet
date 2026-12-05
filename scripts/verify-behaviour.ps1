@@ -92,6 +92,20 @@ $cases = @(
   # walk only while the controller is moving, never while resting between legs
   @{ name = 'gait-anim'; config = @{}; probe = 'gait'; expect = {
       param($d) $d.gaitCheck.ok -eq $true } },
+  # FOCUS. The context menu is the one time the pet window may be activatable.
+  # Closing it from the keyboard must leave the foreground where it is (never
+  # push it onto whichever window is next in Z order), and going back to another
+  # window must make the pet non-activatable again.
+  @{ name = 'menu-focus'; config = @{}; probe = 'menu'; smokeMs = 8000; waitMs = 30000; expect = {
+      param($d) $d.menuCheck.ok -eq $true } },
+  # ANIMATION vs LOCOMOTION. A blink is a seated pose and must not ride along
+  # with a walking cat; a reaction holds the next step until it has played; a
+  # roaming cat never dozes at a stop, while a resting cat still does.
+  @{ name = 'anim-travel'; config = @{}; probe = 'travel'; smokeMs = 12000; waitMs = 60000; expect = {
+      param($d)
+      $d.travelCheck.ok -eq $true -and $d.travelCheck.blinkRides -eq $false -and `
+      $d.travelCheck.reactionHolds -eq $true -and $d.travelCheck.reactionResumes -eq $true -and `
+      $d.travelCheck.dozesAtStop -eq $false -and $d.travelCheck.restDozes -eq $true } },
   # the canvas must be hit-testable: `pointer-events: none` on it makes pointer
   # events never target it, and dragging silently stops working
   @{ name = 'dom-target'; config = @{}; probe = 'domtarget'; expect = {
@@ -296,6 +310,16 @@ foreach ($case in $cases) {
   if ($diag.gaitCheck) {
     $summary += " | gait rest={0} moving={1} stopped={2}" -f `
       $diag.gaitCheck.resting, $diag.gaitCheck.moving, $diag.gaitCheck.stopped
+  }
+  if ($diag.travelCheck) {
+    $summary += " | travel blinkRides={0} reactionHolds={1} reactionResumes={2} dozesAtStop={3} restDozes={4}" -f `
+      $diag.travelCheck.blinkRides, $diag.travelCheck.reactionHolds, $diag.travelCheck.reactionResumes, `
+      $diag.travelCheck.dozesAtStop, $diag.travelCheck.restDozes
+  }
+  if ($diag.menuCheck) {
+    $summary += " | menu before={0}/{1} open={2}/{3} closed={4}/{5} afterBlur={6}/{7} keptForeground={8}" -f `
+      $diag.menuCheck.before.focusable, $diag.menuCheck.before.focused, $diag.menuCheck.open.focusable, $diag.menuCheck.open.focused, `
+      $diag.menuCheck.closed.focusable, $diag.menuCheck.closed.focused, $diag.menuCheck.afterBlur.focusable, $diag.menuCheck.afterBlur.focused, $diag.menuCheck.keptForeground
   }
   if ($diag.domTarget) {
     $summary += " | dom hit={0} bubbled={1} pointerEvents={2}" -f `

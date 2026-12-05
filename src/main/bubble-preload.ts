@@ -1,16 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-
-export interface BubblePayload {
-  name: string;
-  text: string;
-  kind: string;
-  period: string;
-}
-
-export interface BubblePlacement {
-  placement: 'above' | 'below';
-  tailX: number;
-}
+import type { BubblePlacement, BubblePayload } from '../shared/ipc';
 
 contextBridge.exposeInMainWorld('bubble', {
   onShow: (cb: (payload: BubblePayload) => void) => {

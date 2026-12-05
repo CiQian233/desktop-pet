@@ -1,6 +1,6 @@
 {
   "name": "desktop-pet",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "像素风桌面宠物 · 以我家三花猫为形象基底",
   "main": "dist/main/main.js",
@@ -19,7 +19,8 @@
     "check": "npm run check:text && npm run check:text:negative",
     "smoke": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",
     "verify": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1",
-    "test:unit": "npm run build && node --test scripts/config-core.test.mjs scripts/controller.test.mjs scripts/animator.test.mjs scripts/dialogue.test.mjs",
+    "test:unit": "npm run build && npm run test:unit:only",
+    "test:unit:only": "node --test scripts/config-core.test.mjs scripts/controller.test.mjs scripts/animator.test.mjs scripts/dialogue.test.mjs scripts/idle-scheduler.test.mjs",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
     "build": "npm run check:text && npm run sync:assets && npm run typecheck && node scripts/fix-esm-imports.mjs",
     "watch": "npm run build && node scripts/watch-types.mjs",
@@ -51,6 +52,10 @@
     "copyright": "CiQian233",
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "compression": "maximum",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "directories": {
       "buildResources": "build",
       "output": "dist/portable"
@@ -58,6 +63,7 @@
     "files": [
       "dist/main/**/*",
       "dist/renderer/**/*",
+      "!dist/renderer/package.json",
       "assets/**/*",
       "package.json"
     ],

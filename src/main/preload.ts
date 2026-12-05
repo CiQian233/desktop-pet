@@ -1,58 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { PetConfig } from './config';
-
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface FrameInfo {
-  config: PetConfig;
-  windowRect: Rect;
-  workArea: Rect;
-  pad: number;
-  version: string;
-  activityActive: boolean;
-  powerSaving: boolean;
-  /** true only for automated runs; enables the renderer's introspection hook */
-  testMode: boolean;
-}
-
-export interface PetBridge {
-  ready(): Promise<FrameInfo>;
-  /** test-only generic config mutation; rejected by main outside automated runs */
-  patch(part: Partial<PetConfig>): Promise<PetConfig>;
-  /** persist only the pet position; production renderers cannot mutate other settings */
-  setPosition(pos: { x: number; y: number; facing: 1 | -1 }): void;
-  /** report the pet's feet position in work-area coordinates */
-  setPos(pos: { x: number; y: number; seq: number; displayPoint?: { x: number; y: number } }): void;
-  setShape(rects: Rect[]): void;
-  requestFrame(): void;
-  openMenu(): void;
-  showBubble(payload: { name: string; text: string; kind: string; period: string }): void;
-  reportError(message: string): void;
-  flushPosition(pos: { x: number; y: number; facing: 1 | -1 }): void;
-  quit(): void;
-  /** config bridge, so a probe can freeze the animation while measuring */
-  realBounds(): { x: number; y: number } | null;
-  onConfig(cb: (cfg: PetConfig) => void): void;
-  onFrame(cb: (info: FrameInfo) => void): void;
-  /**
-   * The window was moved to this origin (screen coordinates). Input handling
-   * converts pointer client coordinates to screen coordinates with this value, so
-   * losing it makes every hit test land in the wrong place.
-   */
-  onWindowMoved(cb: (origin: { x: number; y: number; width: number; height: number; seq: number }) => void): void;
-  /** global cursor position, in screen coordinates (see main: syncCursorPolling) */
-  onCursor(cb: (pos: { x: number; y: number }) => void): void;
-  onRecenter(cb: (info: FrameInfo) => void): void;
-  onPat(cb: () => void): void;
-  onActivity(cb: (active: boolean) => void): void;
-  onPowerSaving(cb: (enabled: boolean) => void): void;
-  onNaturalPreview(cb: (key: string) => void): void;
-}
+import type { PetBridge } from '../shared/ipc';
 
 const bridge: PetBridge = {
   ready: () => ipcRenderer.invoke('app:ready-bundle'),
@@ -62,6 +9,7 @@ const bridge: PetBridge = {
   setShape: (rects) => ipcRenderer.send('pet:setShape', rects),
   requestFrame: () => ipcRenderer.send('pet:requestFrame'),
   openMenu: () => ipcRenderer.send('app:openMenu'),
+  raise: () => ipcRenderer.send('pet:raise'),
   showBubble: (payload) => ipcRenderer.send('pet:bubble', payload),
   reportError: (message) => ipcRenderer.send('pet:reportError', String(message).slice(0, 2000)),
   flushPosition: (pos) => ipcRenderer.sendSync('pet:flush-position', pos),

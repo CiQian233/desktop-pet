@@ -1,5 +1,5 @@
-/* The pet window is a transparent full-work-area overlay: nothing here may
-   paint a background, or the whole screen would get tinted. */
+/* The pet window is a small transparent window that hugs the sprite: nothing
+   here may paint a background, or the window's whole rectangle would show. */
 
 * {
   margin: 0;

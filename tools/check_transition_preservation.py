@@ -22,7 +22,9 @@ def digest(path: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--baseline", default=str(ROOT / "dist" / "transition-before-hashes.json"))
+    # The baseline ships with the repository (it describes the selected poses,
+    # not this machine), so the audit also works on a clean checkout / in CI.
+    parser.add_argument("--baseline", default=str(ROOT / "tools" / "baselines" / "transition-before-hashes.json"))
     parser.add_argument("--output", default=str(ROOT / "dist" / "transition-check" / "preservation.json"))
     args = parser.parse_args()
     baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))

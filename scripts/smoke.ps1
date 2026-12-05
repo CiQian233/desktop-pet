@@ -72,7 +72,9 @@ if (-not (Test-Path $log)) {
   exit 1
 }
 $text = Get-Content $log -Raw -Encoding UTF8
-$bad = @('renderer gone', 'render-process-gone', 'fatal', 'Failed to load', 'ERR_', 'never became ready')
+# '[uncaught]' is logged for a main-process exception the app chose to survive;
+# a test run must still treat it as a failure even though the pet kept running.
+$bad = @('renderer gone', 'render-process-gone', 'fatal', '[uncaught]', 'Failed to load', 'ERR_', 'never became ready')
 # literal substring checks: -like would treat the '[' in '[smoke]' as a wildcard
 $hit = @($bad | Where-Object { $text.Contains($_) })
 if ($hit.Count -gt 0) { Write-Host "FAIL: log contains $($hit -join ', ')"; exit 1 }

@@ -121,6 +121,14 @@ await step('bubble shell -> dist', async () => {
   }
 });
 
+await step('renderer unit-test module marker', async () => {
+  // The unit tests import the renderer's compiled ES modules straight from
+  // dist/. Node wants a hint that these .js files are ESM (the package itself
+  // is CommonJS for the main process) and warns on every file without it.
+  // Dev-only: the marker is excluded from the packaged app (package.json "files").
+  await writeFile(join(RENDERER_OUT, '..', 'package.json'), `${JSON.stringify({ type: 'module' })}\n`, 'utf8');
+});
+
 await step('assets/tray.png presence', async () => {
   const p = join(ROOT, 'assets', 'tray.png');
   if (!existsSync(p)) throw new Error('missing assets/tray.png -- run: python tools/make_icons.py');
@@ -139,7 +147,7 @@ await step('plugins/ default dir', async () => {
   if (!existsSync(readme)) {
     await writeFile(
       readme,
-      '# 插件目录\n\n每个功能一个子文件夹，丢进来即生效（插件宿主开发中，见 PLAN.md §3）。\n',
+      '# 插件目录\n\n每个功能计划使用一个子文件夹。外部插件宿主尚未启用，不会加载或执行目录中的代码；架构规划见 PLAN.md §3。\n',
       'utf8',
     );
   }

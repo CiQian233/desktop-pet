@@ -9,8 +9,7 @@ function makeAnim(label, frameCount, fps = 10, loop = true) {
     fps,
     loop,
     count: frameCount,
-    frames: Array.from({ length: frameCount }, (_, index) => ({ img: { index }, w: 76, h: 68 })),
-    isIdle: label === 'sit',
+    frames: Array.from({ length: frameCount }, (_, index) => ({ img: { index } })),
   };
 }
 
@@ -41,6 +40,23 @@ test('held carry pose cannot be stolen by an idle blink', () => {
   animator.playTransient('blink');
   assert.equal(animator.ch.override, 'carry');
   assert.equal(animator.ch.persistent, true);
+});
+
+test('a transient can be cut short, a held pose cannot', () => {
+  const animator = makeAnimator();
+  animator.playTransient('blink');
+  animator.cancelTransient();
+  assert.equal(animator.ch.override, null);
+  assert.equal(animator.ch.base, 'sit');
+
+  animator.holdOverride('carry');
+  animator.cancelTransient();
+  assert.equal(animator.ch.override, 'carry', 'only releaseOverride() ends a drag');
+  assert.equal(animator.ch.persistent, true);
+
+  animator.releaseOverride();
+  animator.cancelTransient();
+  assert.equal(animator.ch.override, null, 'cancelling with nothing playing is harmless');
 });
 
 test('paused animation clock does not advance', () => {

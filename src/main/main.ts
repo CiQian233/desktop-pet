@@ -33,7 +33,8 @@ import {
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { ConfigStore, type PetConfig, type PetScale } from './config';
+import { ConfigStore, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
+import type { FrameInfo, PluginOption, SettingsState } from '../shared/ipc';
 import type { ProbeContext, SmokeDiag } from './test-probe';
 
 const APP_DIR = app.getAppPath();
@@ -93,6 +94,10 @@ function resolveRuntimeLogFile(): string {
   return runtimeLogFile;
 }
 
+/** the log size is probed only after this much has been written since the last probe */
+const LOG_PROBE_BYTES = 64 * 1024;
+let logSinceProbe = LOG_PROBE_BYTES;
+
 const writeLog = (level: string, args: unknown[]) => {
   const file = resolveRuntimeLogFile();
   if (!file) return;
@@ -101,8 +106,14 @@ const writeLog = (level: string, args: unknown[]) => {
     .join(' ')}\n`;
   try {
     // Keep the diagnostic log bounded; losing old log history is preferable to
-    // filling the user's disk over long idle periods.
-    if (existsSync(file) && statSync(file).size > 1_000_000) truncateSync(file, 0);
+    // filling the user's disk over long idle periods. The size is only probed
+    // once a meaningful amount has been written since the last probe, instead
+    // of two synchronous stat calls for every single line.
+    logSinceProbe += line.length;
+    if (logSinceProbe > LOG_PROBE_BYTES) {
+      logSinceProbe = 0;
+      if (existsSync(file) && statSync(file).size > 1_000_000) truncateSync(file, 0);
+    }
     appendFileSync(file, line, 'utf8');
   } catch {
     /* logging must never break the app */
@@ -116,13 +127,6 @@ for (const level of ['log', 'warn', 'error'] as const) {
     original(...args);
   };
 }
-process.on('uncaughtException', (err) => {
-  writeLog('fatal', [err]);
-  app.exit(1);
-});
-process.on('unhandledRejection', (reason) => {
-  writeLog('fatal', [reason]);
-});
 
 const store = new ConfigStore();
 
@@ -133,6 +137,7 @@ let bubbleLoaded = false;
 let bubbleHideTimer: NodeJS.Timeout | null = null;
 let bubblePending: { name: string; text: string; kind: string; period: string } | null = null;
 let tray: Tray | null = null;
+const TRAY_TOOLTIP = '桌宠猫咪 · 左键摸头 / 右键菜单';
 let windowOrigin = { x: 0, y: 0 };
 let latestShape: Rectangle[] = [];
 let shapeVersion = 0;
@@ -146,19 +151,73 @@ let quitting = false;
 /** display used when config.displayId is null (automatic mode) */
 let autoDisplayId: number | null = null;
 
+// A stray exception must not make the pet vanish without a trace. Log it, mark
+// the tray so the user can tell something is wrong, and carry on: the pet's
+// jobs (window, tray, config) all re-read their state on every call. Only a
+// storm -- this many within a minute -- ends the app, since that state is not
+// recoverable and would otherwise spin silently.
+const MAX_UNCAUGHT_PER_MINUTE = 6;
+const uncaught = { windowStart: 0, count: 0, quietTimer: null as NodeJS.Timeout | null };
+/** the tray does not exist yet during boot and is gone during shutdown */
+const setTrayTooltip = (text: string): void => {
+  if (quitting || !tray || tray.isDestroyed()) return;
+  try {
+    tray.setToolTip(text);
+  } catch {
+    /* it went away between the check and the call; a tooltip is not worth another exception */
+  }
+};
+process.on('uncaughtException', (err) => {
+  const now = Date.now();
+  if (now - uncaught.windowStart > 60_000) {
+    uncaught.windowStart = now;
+    uncaught.count = 0;
+  }
+  uncaught.count++;
+  if (uncaught.count >= MAX_UNCAUGHT_PER_MINUTE) {
+    writeLog('fatal', [`${uncaught.count} uncaught exceptions within a minute; giving up`, err]);
+    app.exit(1);
+    return;
+  }
+  writeLog('uncaught', [err]);
+  setTrayTooltip('CalicoPet 发生错误，详情见用户目录中的 pet.log');
+  if (uncaught.quietTimer) clearTimeout(uncaught.quietTimer);
+  uncaught.quietTimer = setTimeout(() => {
+    uncaught.quietTimer = null;
+    setTrayTooltip(TRAY_TOOLTIP);
+  }, 60_000);
+});
+process.on('unhandledRejection', (reason) => {
+  writeLog('fatal', [reason]);
+});
+
 // ---------------------------------------------------------------------------
 // geometry
 // ---------------------------------------------------------------------------
 
+/**
+ * The display list only changes with the system events handled in
+ * handleDisplayChange(). The window is repositioned up to 60 times a second
+ * while the cat travels, and each of those calls used to re-query it; now it is
+ * read once and re-read after a display event.
+ */
+let displayCache: { list: Electron.Display[]; primary: Electron.Display } | null = null;
+
+function displays(): { list: Electron.Display[]; primary: Electron.Display } {
+  if (!displayCache) {
+    displayCache = { list: screen.getAllDisplays(), primary: screen.getPrimaryDisplay() };
+  }
+  return displayCache;
+}
+
 function activeDisplay(): Electron.Display {
   const cfg = store.all();
-  const displays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
+  const { list, primary } = displays();
   let display: Electron.Display | undefined;
   if (cfg.displayId != null) {
-    display = displays.find((d) => d.id === cfg.displayId);
+    display = list.find((d) => d.id === cfg.displayId);
   } else {
-    if (autoDisplayId != null) display = displays.find((d) => d.id === autoDisplayId);
+    if (autoDisplayId != null) display = list.find((d) => d.id === autoDisplayId);
     if (!display && cfg.x != null && cfg.y != null) {
       display = screen.getDisplayNearestPoint({ x: cfg.x, y: cfg.y });
     }
@@ -296,7 +355,11 @@ function createWindow(): void {
     fullscreenable: false,
     skipTaskbar: true,
     hasShadow: false,
-    focusable: true,
+    // Not activatable on purpose: a left click on the cat used to make this
+    // window the foreground window, silently taking keyboard focus away from
+    // whatever the user was typing in. Mouse input is delivered all the same;
+    // only the context menu lends the window activatability (popupMenu).
+    focusable: false,
     show: false,
     alwaysOnTop: cfg.alwaysOnTop,
     acceptFirstMouse: true,
@@ -319,8 +382,15 @@ function createWindow(): void {
   win.setIgnoreMouseEvents(false);
 
   win.once('ready-to-show', () => win?.showInactive());
+  // Alt+F4 while the cat happens to be the active window, or any other stray
+  // close, must not take the pet down. Quitting goes through app.quit() (the
+  // tray and context menus), which sets `quitting` in before-quit first.
+  win.on('close', (event) => {
+    if (!quitting) event.preventDefault();
+  });
   win.on('closed', () => {
     win = null;
+    foregroundUntilBlur = null;
   });
 
   win.on('moved', () => {
@@ -530,8 +600,8 @@ function pluginsDirectory(): string {
   return IS_PACKED ? join(process.resourcesPath, 'plugins') : join(APP_DIR, 'plugins');
 }
 
-function settingsState(): Record<string, unknown> {
-  let plugins: Array<{ name: string; hasManifest: boolean }> = [];
+function settingsState(): SettingsState {
+  let plugins: PluginOption[] = [];
   try {
     plugins = readdirSync(pluginsDirectory(), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
@@ -543,15 +613,16 @@ function settingsState(): Record<string, unknown> {
   } catch {
     // A missing plugin directory is an empty state, not a settings failure.
   }
+  const current = displays();
   return {
     config: store.all(),
     version: app.getVersion(),
     hidden: manuallyHidden,
-    displays: screen.getAllDisplays().map((display) => ({
+    displays: current.list.map((display) => ({
       id: display.id,
       width: display.workArea.width,
       height: display.workArea.height,
-      primary: display.id === screen.getPrimaryDisplay().id,
+      primary: display.id === current.primary.id,
     })),
     plugins,
   };
@@ -604,7 +675,7 @@ function openSettingsWindow(): BrowserWindow {
 }
 
 /** shown to the renderer on boot and whenever the frame changes */
-function frameInfo(): Record<string, unknown> {
+function frameInfo(): FrameInfo {
   const area = activeArea();
   return {
     config: store.all(),
@@ -848,6 +919,8 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
 
 /** Re-clamp both native window and renderer after DPI/display topology changes. */
 function handleDisplayChange(): void {
+  // whatever was cached about the displays is stale from this moment on
+  displayCache = null;
   if (!win) return;
   const cfg = store.all();
   const area = activeArea();
@@ -861,13 +934,12 @@ function handleDisplayChange(): void {
   );
   moveWindowToAnchor(anchor.x, anchor.y);
   win.webContents.send('pet:frame', frameInfo());
-  tray?.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
   sendSettingsState();
 }
 
 function createTray(): void {
   tray = new Tray(trayImage());
-  tray.setToolTip('桌宠猫咪 · 左键摸头 / 右键菜单');
+  tray.setToolTip(TRAY_TOOLTIP);
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
   tray.on('click', () => {
     if (manuallyHidden) togglePetVisibility();
@@ -875,9 +947,56 @@ function createTray(): void {
   });
 }
 
-function popupMenu(): void {
-  if (!win) return;
-  Menu.buildFromTemplate(buildMenuTemplate()).popup({ window: win });
+/**
+ * The window that was activated for its context menu and has not lost the
+ * foreground yet (see popupMenu).
+ */
+let foregroundUntilBlur: BrowserWindow | null = null;
+
+/**
+ * The context menu, opened by a right-click on the cat.
+ *
+ * The pet window is deliberately not activatable (see createWindow), so that
+ * petting or dragging the cat never pulls keyboard focus out of the user's
+ * work. A popup menu is the one thing that needs an activated owner: on a
+ * non-activatable window it still opens, but a click outside no longer closes
+ * it, and merely dropping the style is not enough (both measured with real
+ * mouse input). Asking for a menu is an explicit request, so the window is
+ * activated for as long as the menu is open.
+ *
+ * Dropping activatability afterwards is deliberately deferred: taking it from
+ * the window that currently has the foreground makes Windows hand the
+ * foreground to whichever window comes next in Z order (measured: the
+ * desktop), so keystrokes meant for the user's work would land on an
+ * arbitrary window. As in any other app, the window keeps the foreground
+ * until the user clicks or switches elsewhere, and becomes non-activatable
+ * at that moment. A click outside the menu takes that route on its own.
+ */
+function popupMenu(): Menu | null {
+  const target = win;
+  if (!target || target.isDestroyed()) return null;
+  target.setFocusable(true);
+  target.focus();
+  const menu = Menu.buildFromTemplate(buildMenuTemplate());
+  menu.popup({
+    window: target,
+    callback: () => releaseForeground(target),
+  });
+  return menu;
+}
+
+function releaseForeground(target: BrowserWindow): void {
+  if (win !== target || target.isDestroyed()) return;
+  if (!target.isFocused()) {
+    target.setFocusable(false);
+    return;
+  }
+  if (foregroundUntilBlur === target) return;
+  foregroundUntilBlur = target;
+  target.once('blur', () => {
+    foregroundUntilBlur = null;
+    if (!target.isDestroyed()) target.setFocusable(false);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -987,6 +1106,18 @@ function registerIpc(): void {
   });
   ipcMain.handle('settings:update', (e, part: Partial<PetConfig>) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    // The name is the one free-text field. An empty one is refused instead of
+    // being silently swapped for the previous name while the page reports
+    // success, and an over-long one is cut to what is really stored. Either
+    // way the page is re-rendered from the saved configuration.
+    if (Object.prototype.hasOwnProperty.call(part, 'petName')) {
+      const name = typeof part.petName === 'string' ? part.petName.trim() : '';
+      if (!name) {
+        sendSettingsState();
+        throw new Error('名字不能为空');
+      }
+      part = { ...part, petName: name.slice(0, PET_NAME_MAX_LENGTH) };
+    }
     const next = patch(part);
     const saved = store.saveNow();
     if (!saved.ok) throw new Error(`配置已应用，但保存失败：${saved.error ?? '未知错误'}`);
@@ -1023,6 +1154,14 @@ function registerIpc(): void {
 
   ipcMain.on('app:openMenu', (e) => {
     if (isWindowSender(e, win)) popupMenu();
+  });
+
+  // A press on the cat brings its window to the front, as a click on any other
+  // window does. This one cannot do that on its own, because it is never
+  // activated by a click (see createWindow), so the Z order is changed
+  // explicitly, without activating anything.
+  ipcMain.on('pet:raise', (e) => {
+    if (isWindowSender(e, win)) win?.moveTop();
   });
 
   ipcMain.on('pet:bubble', (e, payload: { name?: unknown; text?: unknown; kind?: unknown; period?: unknown }) => {
@@ -1064,6 +1203,7 @@ function createProbeContext(): ProbeContext {
     moveWindowToAnchor,
     currentWindowRect,
     openSettingsWindow,
+    openContextMenu: popupMenu,
     ensureBubbleWindow,
     patch,
     togglePetVisibility,

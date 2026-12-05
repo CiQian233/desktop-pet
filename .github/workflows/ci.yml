@@ -25,6 +25,11 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/electron-install.ps1 -UseOfficialMirror
       - name: Dependency audit
         run: npm run audit:deps
+      # The asset audit needs numpy + Pillow; the hosted runner's Python has
+      # neither, and the transition audit's baseline ships in the repository
+      # (tools/baselines/), so both work on a clean checkout.
+      - name: Install Python tools dependencies
+        run: python -m pip install --disable-pip-version-check -r tools/requirements.txt
       - name: Sprite and transition audits
         run: |
           npm run audit:assets
@@ -35,8 +40,9 @@ jobs:
           npm run check:text:negative
       - name: Build
         run: npm run build
+      # the build already ran two steps above; test:unit would repeat it
       - name: Unit tests
-        run: npm run test:unit
+        run: npm run test:unit:only
       - name: Smoke test
         timeout-minutes: 5
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1 -Seconds 6

@@ -27,12 +27,20 @@ public static class NativeShapeProbe {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
-  public static IntPtr[] VisibleWindowsForPid(uint wanted) {
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
+  // The pet window among the windows of a process: the only one shaped like
+  // the sprite (240x216 content at the default 3x). A bubble is a separate
+  // window of the same process, sits above the pet in Z order and may well be
+  // listed first, so "the first visible window" is a race, not the pet.
+  public static IntPtr[] PetWindowsForPid(uint wanted) {
     var found = new List<IntPtr>();
     EnumWindows((hwnd, _) => {
       uint pid; GetWindowThreadProcessId(hwnd, out pid);
       RECT r; GetWindowRect(hwnd, out r);
-      if (pid == wanted && IsWindowVisible(hwnd) && r.Right - r.Left > 50 && r.Bottom - r.Top > 50) found.Add(hwnd);
+      int w = r.Right - r.Left, h = r.Bottom - r.Top;
+      bool petShape = w > 150 && h > 150 && Math.Abs((double)w / h - 240.0 / 216) < 0.05;
+      if (pid == wanted && IsWindowVisible(hwnd) && petShape) found.Add(hwnd);
       return true;
     }, IntPtr.Zero);
     return found.ToArray();
@@ -52,7 +60,7 @@ try {
   $pet = [IntPtr]::Zero
   for ($i = 0; $i -lt 60 -and $pet -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Milliseconds 100
-    $handles = @([NativeShapeProbe]::VisibleWindowsForPid([uint32]$proc.Id))
+    $handles = @([NativeShapeProbe]::PetWindowsForPid([uint32]$proc.Id))
     if ($handles.Count -gt 0) { $pet = $handles[0] }
   }
   if ($pet -eq [IntPtr]::Zero) { throw 'no visible native pet window found' }
@@ -87,7 +95,25 @@ try {
   $json = $result | ConvertTo-Json -Compress
   $json | Set-Content -LiteralPath (Join-Path $logDirFull 'native-shape.json') -Encoding UTF8
   if (-not $result.bodyOwnedByPet -or -not $result.paddingFallsThrough) { throw "native shape mismatch: $json" }
-  Write-Host "PASS  native-shape     body=$($result.bodyOwnedByPet) transparentPadding=$($result.paddingFallsThrough) rect=$w`x$h"
+
+  # Petting the cat must never take keyboard focus away from the user's work:
+  # the pet window is non-activatable (WS_EX_NOACTIVATE) whenever no menu is
+  # open. Only the context menu lends it activatability, and takes it back.
+  $result.nonActivatableAtRest = (([NativeShapeProbe]::GetWindowLong($pet, -20) -band 0x08000000) -ne 0)
+  $json = $result | ConvertTo-Json -Compress
+  $json | Set-Content -LiteralPath (Join-Path $logDirFull 'native-shape.json') -Encoding UTF8
+  if (-not $result.nonActivatableAtRest) { throw "the pet window can be activated by a click and would steal keyboard focus: $json" }
+
+  # Alt+F4 on the cat sends WM_CLOSE. Quitting is a decision made in the tray
+  # or the context menu (app.quit), never a side effect of a stray close, so
+  # the window and its process must both still be there afterwards.
+  [NativeShapeProbe]::PostMessage($pet, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 700
+  $result.petSurvivesClose = (-not $proc.HasExited) -and (@([NativeShapeProbe]::PetWindowsForPid([uint32]$proc.Id)).Count -gt 0)
+  $json = $result | ConvertTo-Json -Compress
+  $json | Set-Content -LiteralPath (Join-Path $logDirFull 'native-shape.json') -Encoding UTF8
+  if (-not $result.petSurvivesClose) { throw "the pet window closed on WM_CLOSE (Alt+F4 would quit the app): $json" }
+  Write-Host "PASS  native-shape     body=$($result.bodyOwnedByPet) transparentPadding=$($result.paddingFallsThrough) rect=$w`x$h nonActivatable=$($result.nonActivatableAtRest) survivesClose=$($result.petSurvivesClose)"
 }
 finally {
   if (-not $proc.HasExited) { try { $proc.Kill() } catch { } }

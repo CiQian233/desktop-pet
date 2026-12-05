@@ -2,7 +2,7 @@
 
 一只安静的像素风三花猫，住在 Windows 桌面上。Electron + TypeScript 实现，支持待机、自由漫游、鼠标跟随、摸头、双击和拖拽抛掷。
 
-当前版本：**0.4.1**，完成依赖安全、运动边界、IPC 权限、主进程拆分、日志恢复、配置迁移和测试门禁优化。完整安装包与便携版已构建并完成本机发布验收。
+当前版本：**0.4.2**，在不新增功能的前提下完成动画与移动协调、键盘焦点策略、主进程稳定性优化，并把便携版与安装包各缩小约 7%。完整安装包与便携版已构建并完成本机发布验收，更新明细见 `changelog/v0.4.2.md`。
 
 ## 下载与运行
 
@@ -10,12 +10,12 @@
 
 | 形式 | 文件 | 适合场景 |
 | --- | --- | --- |
-| 便携版 | `dist/portable/CalicoPet-portable-0.4.1.exe` | 免安装，双击即用 |
-| 完整安装包 | `dist/installer/CalicoPet-setup-0.4.1.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
+| 便携版 | `dist/portable/CalicoPet-portable-0.4.2.exe` | 免安装，双击即用 |
+| 完整安装包 | `dist/installer/CalicoPet-setup-0.4.2.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
 
 安装包默认不需要管理员权限。两种形式共用同一套功能；便携版不会在 exe 旁写配置，配置仍保存在当前用户目录中。
 
-GitHub 下载：[CalicoPet v0.4.1 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v0.4.1)。校验文件位于 `dist/release-v041/SHA256SUMS.txt`，并随 Release 上传。
+GitHub 下载：[CalicoPet v0.4.2 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v0.4.2)。校验文件位于 `dist/release-v042/SHA256SUMS.txt`，并随 Release 上传。`dist/portable/` 与 `dist/installer/` 里旧版本的文件保留不变。
 
 当前发布物为**未签名**（NotSigned），Windows 可能显示 SmartScreen“未知发布者”；可使用 SHA-256 核对下载完整性。
 
@@ -44,6 +44,8 @@ GitHub 下载：[CalicoPet v0.4.1 Release](https://github.com/CiQian233/desktop-
 
 暂停会冻结动作和移动，但仍可打开菜单。隐藏、锁屏和系统休眠使用独立运行时状态，不会改写保存的暂停设置。
 
+动画与移动保持一致：眨眼是坐姿动作，只在猫静坐时播放，猫一走动就立即结束；摸头、生气、落地和随机动作播放期间，猫会停在原地，播完再继续走。打盹的条件是**猫自己静止且无人互动约 26 秒**，所以漫游的猫不会在每次停顿时打盹，跟随的猫也只会在到达后长时间不动才睡。
+
 ## 显示与穿透
 
 桌宠使用**跟随猫咪的小型透明窗口**，不是整屏覆盖层。主进程使用内容区坐标同步窗口，渲染器忽略过期位置回传，避免高 DPI 和快速移动时重画旧位置。
@@ -60,12 +62,18 @@ Windows 上通过原生窗口形状让透明区域向后方窗口穿透；猫身
 - 隐藏时停止跟随模式的全局鼠标轮询。
 - 电池供电且开启省电时，运动更新目标从 60Hz 降为 30Hz。
 - 渲染进程异常退出时，一分钟内最多自动恢复两次。
+- 暂停、隐藏、锁屏和休眠期间不再保留眨眼计时器，渲染进程可以完全空闲。
+- 主进程未捕获异常会写入 `pet.log` 并更新托盘提示，然后继续运行；一分钟内达到 6 次才退出。
+- 焦点在猫身上时按 Alt+F4 或其他意外关闭不会退出程序，退出请使用托盘或右键菜单。
+- 摸头、双击和拖拽不会把键盘焦点从你正在使用的窗口夺走：猫的窗口平时不可激活。只有右键菜单打开期间它才临时激活；菜单关闭后，等你点击别处或切换窗口，它就恢复为不可激活。
+
+显示器列表只在显示器的系统事件（新增、移除、参数变化）后重新读取，猫移动时不再逐帧查询；原生窗口形状只在轮廓真正变化时更新。
 
 配置保存在 `%APPDATA%\CalicoPet\pet-config.json`，并维护 `pet-config.json.bak` 已知良好备份。主配置损坏时会从备份恢复，损坏文件保留为带时间戳的 `.corrupt` 文件。运行日志保存在同目录的 `pet.log`，超过 1 MB 时会截断重写；测试使用独立配置目录，不读写真实用户配置。
 
 ## 从源码运行
 
-要求：Windows、Node.js 22.12+、npm。只有重新导出像素素材时才额外需要 Python、NumPy 和 Pillow，普通构建与运行不需要 Python。
+要求：Windows、Node.js 22.12+、npm。普通构建与运行不需要 Python；重新导出像素素材或运行素材审计（`audit:assets`）时需要 Python、NumPy 和 Pillow，执行 `python -m pip install -r tools/requirements.txt` 安装。
 
 ```powershell
 npm ci
@@ -77,7 +85,8 @@ npm run dev
 ```powershell
 npm run build          # TypeScript 构建与资源同步
 npm run check          # 源码文本与敏感路径检查
-npm run test:unit      # 配置、控制器、动画器与台词单元测试
+npm run test:unit      # 配置、控制器、动画器、台词与空闲调度单元测试（先构建）
+npm run test:unit:only # 只跑单元测试，供已构建的 CI 使用
 npm run audit:deps     # 官方 registry 依赖安全审计
 npm run audit:assets   # 全部 103 帧边界、调色板、轮廓、引用与过渡阈值
 npm run audit:transitions # 原 83 张选定关键帧原生/六倍源图哈希保留检查
@@ -89,14 +98,18 @@ npm run pack:all       # 便携版 + NSIS 安装包
 
 `verify` 会启动真实 Electron 窗口。也可用 `scripts/verify-behaviour.ps1 -Only <用例名>` 运行单项；`scripts/verify-native-shape.ps1` 使用 Windows `WindowFromPoint` 验证原生命中。矩阵会逐项写入 `results/<用例>.json`、`summary.json` 和 `summary.txt`。
 
-当前开发链为 Electron 45.4.1、electron-builder 26.18.0、TypeScript 5.9.3；构建链固定使用 `cross-spawn 7.1.2` 与 `tar 8.1.2`，官方 npm audit 为 0 条已知公告。
+`scripts/verify-focus.ps1` 是可选的真实输入专项，用真实鼠标和键盘事件检查：摸头是否真的播放、点击与拖拽是否保留前台焦点、右键菜单能否被外部点击和 Esc 关闭、关闭后是否恢复不可激活。它只在键鼠空闲 30 秒后才开始（`-IdleSeconds` 可调），期间一旦出现外部输入就立即停止（不与人抢鼠标），因此只供手动运行，不进 CI；结果写入 `dist/smoke/focus.json`，退出码 0 通过、1 失败或被打断、3 因电脑在使用中而跳过。
+
+当前开发链为 Electron 45.4.1、electron-builder 26.18.0、TypeScript 5.9.3；构建链固定使用 `cross-spawn 7.1.2` 与 `tar 8.1.2`。
+
+依赖审计现状（2026-12-05，官方 registry）：v0.4.1 发布时为 0 条公告；此后官方新增 **12 条**针对打包工具链的公告（低危 4、中危 8，无 high / critical），涉及 electron-builder 及其依赖 `glob`、`minimatch`、`rimraf`、`temp`、`@electron/asar`。这些包全部是 `devDependencies`，只在打包机上运行，不进入应用产物（应用运行时没有第三方依赖）。`npm run audit:deps` 的 high 门禁仍然通过；v0.4.2 未调整依赖，修复（`npm audit fix` 或升级 electron-builder）与随之的重新打包验收建议作为独立步骤进行。
 
 ## 项目结构
 
 ```text
 src/main/                 主进程、托盘、配置及各窗口 preload 安全桥
 src/main/test-probe.ts    仅在自动化运行时按需加载的行为探针
-src/shared/               主进程与渲染层共享的配置类型
+src/shared/               主进程与渲染层共享的配置类型与 IPC 契约
 src/renderer/             渲染、动画、行为、输入与像素遮罩
 src/settings/             独立设置中心
 src/bubble/               独立穿透气泡窗口
@@ -112,7 +125,7 @@ changelog/                当前及后续版本更新日志，命名为 vX.Y.Z.m
 
 ## 验证与边界
 
-v0.4.1 已通过单元测试 **12/12**、开发版及便携发布内容 **34/34** 行为矩阵、103 帧素材与过渡保留审计、Windows 原生命中、便携启动与临时目录清理，以及安装版隔离安装/启动/卸载验收；官方依赖审计为 **0 条公告**。详见 `changelog/v0.4.1.md` 和 `dist/release-v041/verification-summary.json`。
+v0.4.2 已通过单元测试 **25/25**、开发版及便携发布内容 **36/36** 行为矩阵、103 帧素材与过渡保留审计、Windows 原生命中（含“平时不可激活”与 WM_CLOSE 存活断言）、便携启动与临时目录清理，以及安装版隔离安装/启动/卸载验收；依赖审计 high 门禁通过（现存 12 条低危/中危公告全部位于打包工具链，见上文）。详见 `changelog/v0.4.2.md` 和 `dist/release-v042/verification-summary.json`。
 
 本机自动环境只有一块物理显示器，真实双屏热插拔、混合 DPI，以及真实拔电、锁屏和休眠仍需硬件人工验收；相关自动测试覆盖坐标策略和受控状态切换。自动更新尚未实现。
 

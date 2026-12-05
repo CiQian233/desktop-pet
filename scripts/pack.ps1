@@ -14,12 +14,18 @@
 
 param(
   [ValidateSet('portable', 'installer', 'all')]
-  [string]$Target = 'all'
+  [string]$Target = 'all',
+  # Folder that receives portable\ and installer\. The default is the release
+  # layout; pass another root (e.g. dist\trial) to package a build WITHOUT
+  # overwriting the artifacts of a published release that carry the same
+  # version number.
+  [string]$OutRoot = 'dist'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$outRootFull = Join-Path $root $OutRoot
 
 # project-local caches so a build never needs the user profile
 $env:ELECTRON_BUILDER_CACHE = Join-Path $root '.builder-cache'
@@ -63,8 +69,9 @@ try {
     $buildCode = $LASTEXITCODE
 
     if ($buildCode -eq 0) {
+      New-Item -ItemType Directory -Force -Path $outRootFull | Out-Null
       foreach ($t in $targets) {
-        $outDir = if ($t -eq 'portable') { 'dist/portable' } else { 'dist/installer' }
+        $outDir = if ($t -eq 'portable') { Join-Path $outRootFull 'portable' } else { Join-Path $outRootFull 'installer' }
         Write-Host ''
         Write-Host "packaging $t -> $outDir"
         # --publish never: electron-builder detects CI (the CI env var) and then
@@ -89,8 +96,9 @@ try {
 }
 
 Write-Host ''
-Write-Host 'artifacts:'
-Get-ChildItem dist\portable, dist\installer -File -ErrorAction SilentlyContinue |
+Write-Host "artifacts (under $OutRoot):"
+$artifactDirs = @((Join-Path $outRootFull 'portable'), (Join-Path $outRootFull 'installer'))
+Get-ChildItem $artifactDirs -File -ErrorAction SilentlyContinue |
   Where-Object { $_.Extension -in '.exe', '.blockmap' } |
   ForEach-Object { "  {0,-52} {1,8:N1} MB" -f $_.FullName.Replace("$root\", ''), ($_.Length / 1MB) }
 
@@ -100,7 +108,7 @@ Write-Host 'signature status:'
 # which does not autoload in every host (it fails on GitHub's windows runner), so this
 # must degrade quietly instead of failing a build whose artifacts are already produced.
 if (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue) {
-  Get-ChildItem dist\portable, dist\installer -File -ErrorAction SilentlyContinue |
+  Get-ChildItem $artifactDirs -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -eq '.exe' } |
     ForEach-Object {
       $status = (Get-AuthenticodeSignature $_.FullName).Status

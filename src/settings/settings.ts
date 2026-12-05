@@ -1,30 +1,6 @@
 import type { PetConfig } from '../renderer/config-types';
+import type { SettingsBridge, SettingsState } from '../shared/ipc';
 
-interface DisplayOption {
-  id: number;
-  label: string;
-  width: number;
-  height: number;
-  primary: boolean;
-}
-interface PluginOption { name: string; hasManifest: boolean }
-interface SettingsState {
-  config: PetConfig;
-  version: string;
-  hidden: boolean;
-  displays: DisplayOption[];
-  plugins: PluginOption[];
-}
-interface SettingsBridge {
-  getState(): Promise<SettingsState>;
-  patch(part: Partial<PetConfig>): Promise<PetConfig>;
-  close(): void;
-  toggleHidden(): void;
-  openPlugins(): Promise<string>;
-  openRepository(): Promise<void>;
-  previewNatural(key: string): Promise<void>;
-  onState(cb: (state: SettingsState) => void): void;
-}
 declare global { interface Window { settings: SettingsBridge } }
 
 const PAGE_COPY: Record<string, [string, string]> = {

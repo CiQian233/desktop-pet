@@ -2,15 +2,11 @@ import type { AnimMeta, PetMeta } from './types';
 
 export interface Frame {
   img: HTMLImageElement;
-  w: number;
-  h: number;
 }
 
 export interface LoadedAnim extends Omit<AnimMeta, 'frames'> {
   /** decoded frames, replacing the meta's relative URLs */
   frames: Frame[];
-  /** true when the sequence should play while the pet sits still */
-  isIdle: boolean;
 }
 
 /**
@@ -35,24 +31,16 @@ export class SpriteAtlas {
     const base = metaUrl.replace(/[^/]*$/, '');
     for (const [key, anim] of Object.entries(meta.anims)) {
       const frames = await Promise.all(anim.frames.map((rel) => loadFrame(base + rel)));
-      atlas.anims.set(key, { ...anim, frames, isIdle: IDLE_FOR.has(key) });
+      atlas.anims.set(key, { ...anim, frames });
     }
     return atlas;
   }
-
-  /** animations that a resting pet cycles through on its own */
-  idleAnims(): string[] {
-    return [...this.anims.entries()].filter(([, a]) => a.isIdle).map(([k]) => k);
-  }
 }
-
-/** keys that belong to the "sitting around being alive" set */
-const IDLE_FOR = new Set(['sit', 'blink', 'sleep']);
 
 function loadFrame(src: string): Promise<Frame> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve({ img, w: img.naturalWidth, h: img.naturalHeight });
+    img.onload = () => resolve({ img });
     img.onerror = () => reject(new Error(`帧加载失败: ${src}`));
     img.src = src;
   });

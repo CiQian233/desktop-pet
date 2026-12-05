@@ -19,7 +19,6 @@ export const ROAM_SPEED_PX: Record<RoamSpeed, number> = {
 export const TUNING = {
   gravity: 2000,        // px/s^2 while falling
   maxFall: 2400,
-  restitution: 0.22,    // bounce on landing
   /** wander: idle time at a target before choosing the next one */
   roamRestMinMs: 500,
   roamRestMaxMs: 1600,
@@ -28,8 +27,7 @@ export const TUNING = {
   followArrive: 26,
   squashMs: 260,
   blinkEveryMs: 5200,   // average gap between idle blinks
-  sleepAfterMs: 26_000, // sit still this long -> doze off
-  mouseIdleMs: 90_000,  // no pointer movement for this long -> stop following
+  sleepAfterMs: 26_000, // still and left alone this long -> doze off
 };
 
 export interface WorkArea {
@@ -312,7 +310,18 @@ export class PetController {
 
   update(
     dt: number,
-    opts: { dragging: boolean; pointer: { x: number; y: number }; pointerIdleMs: number; roamSpeed: RoamSpeed },
+    opts: {
+      dragging: boolean;
+      pointer: { x: number; y: number };
+      roamSpeed: RoamSpeed;
+      /**
+       * true while a reaction or natural action is playing. The cat then holds
+       * its next step until the animation hands control back, so it never
+       * travels under another pose (a seated "pat" sliding across the screen).
+       * Gravity is never held: a falling cat must land.
+       */
+      animBusy?: boolean;
+    },
   ): void {
     // a preset change takes effect on the next frame; nothing else to rewire
     this.roamSpeed = opts.roamSpeed;
@@ -325,12 +334,13 @@ export class PetController {
         if (this.wasDragging) this.onGround = this.y >= this.groundY - 0.5;
 
         this.chasing = false;
+        const busy = opts.animBusy === true;
 
         if (this.mode === 'follow') {
           // follow walks straight at the cursor, anywhere in the work area
-          this.chase(dt, opts.pointer);
+          this.chase(dt, opts.pointer, busy);
         } else if (this.mode === 'roam') {
-          this.wander(dt);
+          this.wander(dt, busy);
         } else if (!this.onGround) {
           this.fall(dt);
         } else {
@@ -363,7 +373,7 @@ export class PetController {
    * bottom of the screen asked for a position below the legal range, the clamp
    * pinned the pet, and the cat appeared unable to follow downwards at all.
    */
-  private chase(dt: number, pointer: { x: number; y: number }): void {
+  private chase(dt: number, pointer: { x: number; y: number }, busy: boolean): void {
     const targetX = clamp(
       pointer.x,
       this.area.x + this.spriteW / 2,
@@ -382,6 +392,11 @@ export class PetController {
     if (dist <= TUNING.followArrive) {
       this.chasing = false;
       if (!this.anim.isTransient) this.anim.setBase('sit');
+      return;
+    }
+
+    if (busy) {
+      // finish the reaction or natural action first, then set off after the cursor
       return;
     }
 
@@ -405,7 +420,15 @@ export class PetController {
    * settles for a moment, then picks the next one. This replaced a chained-hop
    * implementation that was far more code and far less predictable.
    */
-  private wander(dt: number): void {
+  private wander(dt: number, busy: boolean): void {
+    // finish the reaction or natural action first: the next leg starts when the
+    // animation is done, and a leg already under way pauses for it
+    if (busy) {
+      this.vx = 0;
+      this.vy = 0;
+      return;
+    }
+
     // pick a new destination after a short pause
     if (!this.roamTarget) {
       if (this.roamRestLeft > 0) {
