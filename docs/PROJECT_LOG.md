@@ -927,7 +927,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 
 **走过的弯路**（避免重复）：① 以为“弹菜单前临时 `setFocusable(true)`”就够，实测菜单关不掉，必须显式 `focus()`；② 菜单关闭后立即 `setFocusable(false)` 看似更干净，实测会把前台推给任意窗口；③ 真实输入脚本里用“最近输入距今的毫秒数”判断有没有人在用电脑是错的——脚本自己注入的点击同样会刷新这个时间，必须比较“最近一次输入的时间戳”是否等于自己注入的那一次；④ 原生命中测试此前取“进程的第一个可见窗口”，会取到启动时冒出的气泡窗口，改为按猫窗口的宽高比挑选；⑤ 用 shell 内联脚本给 `.ps1` 打补丁时反斜杠会被吃掉，补丁脚本应落在仓库之外的独立 `.js` 文件里。
 
-### 4ab. v1.0（1.0.0）：质量精修、全量 14 组动画重制、双风格设置中心与双产物打包（会话 25，2026-12-10，待上传 GitHub）
+### 4ab. v1.0（1.0.0）：质量精修、全量 14 组动画重制、双风格设置中心、README 动态卡片与 GitHub 发布（会话 25，2026-12-10，已发布 GitHub）
 
 用户先要求完整理解项目并梳理优化点，随后依次指示：先做质量精修（个人文档如 `面试背诵版_三问精简_v0.3.1.md` 加入本地 `.git/info/exclude` 保持未跟踪）；全量重构 14 组像素动画并先出对比预览验收通过后正式合入；截取并重构设置中心，采纳**暖系现代**（默认）与**像素手账**双风格；最后确定该版以 **v1.0**（包内 SemVer `1.0.0`）打包，产物分别落盘至 `dist/portable/` 与 `dist/installer/`，更新日志写入 `changelog/v1.0.md` 以便稍后上传 GitHub，并清理本轮产生的过程缓存产物（历史产物不动）。
 
@@ -955,7 +955,12 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
   - `dist/installer/CalicoPet-setup-1.0.0.exe.blockmap`（119,291 bytes，SHA-256 `d60ea9cf471ba94d4a168c405eba3c2a9d3a08d509adad019792b87e4b576227`）
   - 校验汇总：`dist/release-v1.0/SHA256SUMS.txt`；更新日志：`changelog/v1.0.md`。
 - **成品验收**：便携版真机冒烟通过且 `%TEMP%\CalicoPet` 清理无残留，便携版完整行为矩阵 **36/36** 全通过；安装包在独立目录静默安装、6 秒冒烟启动与静默卸载全部通过且安装目录已清理；双产物 `app.asar` 逐字节一致（`130a9f0b1bf6165a05d308623c5d67faddb52bd2ed44a2f3fb97bbc05b107d06`），仅保留 `en-US.pak` 与 `zh-CN.pak`。
-- **清理与边界**：已删除本轮过程缓存（`preview/anim-redesign-v043/`、`dist/v1-verify-tmp/` 及 `dist/smoke/` 下今日新建的运行日志与临时 `userdata-*` 目录），历史缓存、旧版本发布物与工作区原有 63 个 `preview/frames/{chibi,real,retro}` 删除均保持不动；新增 `docs/assets/stage-card-warm.gif` 与 `docs/assets/stage-card-pixel.gif`（2× Retina 无裁切循环动图，不进入 `app.asar`）并按 GitHub `<picture>` 明暗适配嵌入 `README.md` 顶部，同时将 `README.md` 与 `PLAN.md` 同步更新至 v1.0。
+- **清理与边界**：已删除本轮过程缓存（`preview/anim-redesign-v043/`、`dist/v1-verify-tmp/` 及 `dist/smoke/` 下今日新建的运行日志与临时 `userdata-*` 目录），历史缓存、旧版本发布物与工作区原有 63 个 `preview/frames/{chibi,real,retro}` 删除均保持不动；个人笔记（`面试背诵版_三问精简_v0.3.1.md`）由 `.git/info/exclude` 排除未入库；新增 `docs/assets/stage-card-warm.gif` 与 `docs/assets/stage-card-pixel.gif`（2× Retina 无裁切循环动图，不进入 `app.asar`）并按 GitHub `<picture>` 明暗适配嵌入 `README.md` 顶部，同时将 `README.md` 与 `PLAN.md` 同步更新至 v1.0。
+- **发布到 GitHub**（对照 v0.4.2 流程）：
+  - 主发布提交 `8133fcd`（`feat: release v1.0 animations, dual-theme settings and README showcase`，414 个文件，0 误删，无个人文件）推送至 `origin/main`；
+  - `main` CI（run `48492439386`）**全部通过**（3 分 54 秒：依赖审计、126 帧素材/过渡审计、文本守卫、构建、单测 28/28、冒烟、行为矩阵 36/36、Windows 原生命中）；
+  - 创建 Release `v1.0`（标题 `CalicoPet v1.0`，tag 指向 `8133fcd`，正文为 `changelog/v1.0.md`，上传本机验收的 4 个附件：便携版、安装包、blockmap、`SHA256SUMS.txt`），GitHub API 返回的 4 个附件 SHA-256 摘要与本地完全一致；
+  - tag 触发的 `release.yml`（run `48492642027`）在 3 秒内取消，零云端产物混入；随后以 `docs: finalize v1.0 release [skip ci]` 回填 CI 结果并同步 Release 正文。
 
 ---
 
@@ -1026,7 +1031,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 | 2026-11-21 | 23 | **v0.4.0 双产物构建验收与发布**：日志统一迁移 `changelog/vX.Y.Z.md`；清理自引用并适配 builder26；便携内容矩阵34/34，便携启动/临时目录、安装/启动/卸载及快捷方式清理通过；生成SHA-256并上传GitHub Release | `changelog/**`, `scripts/pack.ps1`, `dist/release-v040/**`, `dist/portable/CalicoPet-portable-0.4.0.exe`, `dist/installer/CalicoPet-setup-0.4.0.exe`（详见 §4z） |
 | 2026-12-04 | — | **v0.4.1 发布**（补记；本日志此前未记录，内容以 `changelog/v0.4.1.md` 为准）：构建链依赖安全、运动边界与 IPC 权限、主进程与测试探针拆分、日志恢复、配置迁移、测试门禁；提交与 tag `0abea45` | `changelog/v0.4.1.md`, `src/main/test-probe.ts`, `dist/release-v041/**` |
 | 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已发布 GitHub：提交与 tag `47295ea`，`main` 的 CI 首次全绿，Release 4 个附件）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
-| 2026-12-10 | 25 | **v1.0（1.0.0）全面升级、README 双风格动态卡片与双产物打包验收**：质量精修（空闲调度停用清零与时钟平移、动态 DPR 画布同步、去高 DPI 阈值重复缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切与 IPC 去重、主进程日志安全与自启按需写入）；重构矢量掩码姿态引擎落地全套 **14 组 / 126 帧** 新版动作（基线 126/126）；修复设置窗截断无法滚动 Bug 并全面重构 7 分页，新增双风格持久化切换（默认 **暖系现代** / 可选 **像素手账**）、活体像素猫舞台、实时气泡预览与 7 动作像素图鉴；为 `README.md` 新增 1:1 复刻侧栏舞台卡片的明暗自适应循环 GIF（暖系现代 / 像素手账）并同步更新 `README.md`、`PLAN.md` 与 `changelog/v1.0.md`；单测 **28/28**、开发版及便携版矩阵均 **36/36**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致 | `changelog/v1.0.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/**`, `tools/chibi_hd.py`, `tools/natural_frames.py`, `tools/export_chibi_hd.py`, `art/sprites/chibi-hd/**`, `tools/baselines/transition-before-hashes.json`, `scripts/*.mjs`, `scripts/*.test.mjs`, `package.json`, `dist/portable/CalicoPet-portable-1.0.0.exe`, `dist/installer/CalicoPet-setup-1.0.0.exe`, `dist/release-v1.0/SHA256SUMS.txt`（详见 §4ab） |
+| 2026-12-10 | 25 | **v1.0（1.0.0）全面升级、README 双风格动态卡片与 GitHub 正式发布**（提交与 tag `8133fcd`，`main` CI `48492439386` 全绿，Release 4 附件远端 SHA-256 核验一致）：质量精修（空闲调度停用清零与时钟平移、动态 DPR 画布同步、去高 DPI 阈值重复缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切与 IPC 去重、主进程日志安全与自启按需写入）；重构矢量掩码姿态引擎落地全套 **14 组 / 126 帧** 新版动作（基线 126/126）；修复设置窗截断无法滚动 Bug 并全面重构 7 分页，新增双风格持久化切换（默认 **暖系现代** / 可选 **像素手账**）、活体像素猫舞台、实时气泡预览与 7 动作像素图鉴；为 `README.md` 新增 1:1 复刻侧栏舞台卡片的明暗自适应循环 GIF（暖系现代 / 像素手账）并同步更新 `README.md`、`PLAN.md` 与 `changelog/v1.0.md`；单测 **28/28**、开发版及便携版矩阵均 **36/36**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致 | `changelog/v1.0.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/**`, `tools/chibi_hd.py`, `tools/natural_frames.py`, `tools/export_chibi_hd.py`, `art/sprites/chibi-hd/**`, `tools/baselines/transition-before-hashes.json`, `scripts/*.mjs`, `scripts/*.test.mjs`, `package.json`, `dist/portable/CalicoPet-portable-1.0.0.exe`, `dist/installer/CalicoPet-setup-1.0.0.exe`, `dist/release-v1.0/SHA256SUMS.txt`（详见 §4ab） |
 
 > **会话归属存疑**：会话 5 与 6 的精确切分无从考证（会话原文不可读，见 §4l），
 > 上表按内容归并；时间线与结论本身均来自 §4g–§4k 与代码实测。
