@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="warm">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
@@ -10,134 +10,426 @@
 <body>
   <main class="settings-shell">
     <aside class="sidebar">
+      <div class="calico-bar" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">猫</span>
-        <div><strong>CalicoPet</strong><small>设置中心</small></div>
+        <span class="brand-title">
+          <span class="calico-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <strong>CalicoPet</strong>
+        </span>
+        <span id="sidebar-version" class="sidebar-version"></span>
       </div>
-      <nav id="settings-tabs" aria-label="设置分类">
-        <button class="tab active" data-tab="behavior">行为</button>
-        <button class="tab" data-tab="sound">声音</button>
-        <button class="tab" data-tab="dnd">免打扰</button>
-        <button class="tab" data-tab="performance">性能</button>
-        <button class="tab" data-tab="plugins">插件</button>
-        <button class="tab" data-tab="appearance">外观</button>
-        <button class="tab" data-tab="about">关于</button>
+
+      <button id="pet-stage-btn" class="pet-stage" type="button" title="点击摸摸猫咪">
+        <div class="stage-canvas">
+          <img id="stage-sprite" src="../renderer/sprites/frames/sit_0.png" alt="三花猫预览">
+        </div>
+        <div class="stage-meta">
+          <span class="stage-name">
+            <strong id="stage-name">三花</strong>
+            <span id="stage-personality" class="stage-tag">温柔</span>
+          </span>
+          <span id="stage-status" class="stage-status"><i class="dot-live" aria-hidden="true"></i><em>待机</em></span>
+        </div>
+      </button>
+
+      <nav id="settings-tabs" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+        <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="behavior">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="3" height="3"/><rect x="10" y="3" width="3" height="3"/><rect x="1" y="7" width="3" height="3"/><rect x="12" y="7" width="3" height="3"/><rect x="4" y="7" width="8" height="6"/><rect x="5" y="13" width="6" height="1"/></svg>
+          <span>行为与互动</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="sound">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="6" width="3" height="4"/><rect x="5" y="4" width="2" height="8"/><rect x="7" y="2" width="2" height="12"/><rect x="11" y="5" width="1.5" height="6"/><rect x="13.5" y="3" width="1.5" height="10"/></svg>
+          <span>声音</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="dnd">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2" width="4" height="2"/><rect x="4" y="4" width="3" height="8"/><rect x="6" y="12" width="6" height="2"/><rect x="10" y="10" width="3" height="2"/></svg>
+          <span>免打扰</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="performance">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="7" y="1" width="4" height="2"/><rect x="5" y="3" width="4" height="4"/><rect x="3" y="7" width="9" height="2"/><rect x="7" y="9" width="4" height="3"/><rect x="5" y="12" width="3" height="3"/></svg>
+          <span>性能</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="plugins">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><rect x="4" y="6" width="16" height="12" rx="3"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="10"/><rect x="6" y="2" width="4" height="2"/><rect x="5" y="7" width="2" height="2" class="ico-cut"/><rect x="9" y="7" width="2" height="2" class="ico-cut"/></svg>
+          <span>插件</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="appearance">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="9"/><rect x="4" y="4" width="8" height="5" class="ico-cut"/><rect x="6" y="11" width="4" height="2"/><rect x="4" y="13" width="8" height="1.5"/></svg>
+          <span>外观与风格</span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="about">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="10" height="12"/><rect x="7" y="4" width="2" height="2" class="ico-cut"/><rect x="7" y="7" width="2" height="5" class="ico-cut"/></svg>
+          <span>关于</span>
+        </button>
       </nav>
-      <span id="sidebar-version" class="sidebar-version"></span>
+
+      <div class="sidebar-foot">
+        <span id="sidebar-theme-label">暖系现代</span>
+        <span>14 组动作</span>
+      </div>
     </aside>
 
     <section class="content">
       <header class="content-header">
-        <div><h1 id="page-title">行为</h1><p id="page-subtitle">安排猫咪的日常活动与互动方式</p></div>
-        <button id="close-settings" class="icon-button" title="关闭设置" aria-label="关闭设置">×</button>
+        <div class="header-copy">
+          <h1 id="page-title">行为与互动</h1>
+          <p id="page-subtitle">安排猫咪的日常活动、性格语气与动作节奏</p>
+        </div>
+        <div class="header-actions">
+          <div class="seg seg-compact" role="radiogroup" aria-label="快捷切换界面风格">
+            <button type="button" role="radio" aria-checked="true" data-seg-for="setting-theme" data-value="warm">暖系现代</button>
+            <button type="button" role="radio" aria-checked="false" data-seg-for="setting-theme" data-value="pixel">像素手账</button>
+          </div>
+        </div>
       </header>
 
       <div class="pages">
+        <!-- 1. 行为 -->
         <section class="page active" data-page="behavior">
-          <div class="card">
-            <h2>行为模式</h2>
-            <label class="field"><span>日常状态<small>漫游与跟随逻辑保持原有行为</small></span>
-              <select id="setting-mode"><option value="rest">原地待机</option><option value="roam">自由走动</option><option value="follow">跟着鼠标</option></select>
-            </label>
-            <label class="field"><span>走路速度<small>仅影响自由走动</small></span>
-              <select id="setting-speed"><option value="slow">慢</option><option value="normal">中</option><option value="fast">快</option></select>
-            </label>
-            <label class="field"><span>暂停动作<small>冻结当前画面，仍可打开菜单</small></span><input id="setting-paused" type="checkbox"></label>
-            <label class="field"><span>开机自动启动<small>使用当前安装或便携版路径</small></span><input id="setting-autostart" type="checkbox"></label>
-          </div>
-          <div id="identity-settings" class="card">
-            <h2>名字与性格</h2>
-            <label class="field"><span>猫咪名字<small>会显示在气泡标题和台词中，最多 12 个字符</small></span><input id="setting-name" type="text" maxlength="12" autocomplete="off"></label>
-            <label class="field"><span>性格<small>影响迎接、时段台词和随机闲聊的措辞</small></span>
-              <select id="setting-personality"><option value="gentle">温柔</option><option value="lively">活泼</option><option value="aloof">高冷</option></select>
-            </label>
-          </div>
-          <div class="card">
-            <h2>自然动作</h2>
-            <p class="description">随机动作只在静置坐姿且没有拖拽、移动或其他互动时触发。手动预览不受随机开关限制。</p>
-            <div class="field">
-              <span>随机自然动作<small>关闭后仍保留启动迎接、睡醒叫醒和手动预览</small></span>
-              <input id="setting-natural" type="checkbox" />
+          <div class="top-grid">
+            <div class="card">
+              <div class="card-head">
+                <h2><i class="card-dot" aria-hidden="true"></i>行为模式</h2>
+              </div>
+              <label class="field">
+                <span>日常状态<small>待机、漫游或跟随</small></span>
+                <div class="field-control">
+                  <select id="setting-mode" class="sr-select" tabindex="-1" aria-hidden="true">
+                    <option value="rest">原地待机</option>
+                    <option value="roam">自由走动</option>
+                    <option value="follow">跟着鼠标</option>
+                  </select>
+                  <div class="seg" role="radiogroup" aria-label="日常状态">
+                    <button type="button" role="radio" aria-checked="true" data-seg-for="setting-mode" data-value="rest">待机</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-mode" data-value="roam">漫游</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-mode" data-value="follow">跟随</button>
+                  </div>
+                </div>
+              </label>
+              <label class="field">
+                <span>走路速度<small>仅影响自由走动</small></span>
+                <div class="field-control">
+                  <select id="setting-speed" class="sr-select" tabindex="-1" aria-hidden="true">
+                    <option value="slow">慢</option>
+                    <option value="normal">中</option>
+                    <option value="fast">快</option>
+                  </select>
+                  <div class="seg" role="radiogroup" aria-label="走路速度">
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-speed" data-value="slow">慢</button>
+                    <button type="button" role="radio" aria-checked="true" data-seg-for="setting-speed" data-value="normal">中</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-speed" data-value="fast">快</button>
+                  </div>
+                </div>
+              </label>
+              <label class="field">
+                <span>暂停动作<small>冻结画面，仍可打开菜单</small></span>
+                <input id="setting-paused" class="switch-input" type="checkbox" role="switch">
+              </label>
+              <label class="field">
+                <span>开机自动启动<small>按当前安装或便携路径注册</small></span>
+                <input id="setting-autostart" class="switch-input" type="checkbox" role="switch">
+              </label>
             </div>
-            <div class="field">
-              <span>随机频率<small>较低：约 75–120 秒；标准：约 45–75 秒；较高：约 25–45 秒</small></span>
-              <select id="setting-natural-frequency">
-                <option value="low">较低（默认）</option>
-                <option value="normal">标准</option>
-                <option value="high">较高</option>
-              </select>
+
+            <div id="identity-settings" class="card">
+              <div class="card-head">
+                <h2><i class="card-dot blush" aria-hidden="true"></i>名字与性格</h2>
+              </div>
+              <label class="field">
+                <span>猫咪名字<small>用于气泡，最多 12 字</small></span>
+                <input id="setting-name" class="text-input" type="text" maxlength="12" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>性格语气<small>决定迎接与闲聊风格</small></span>
+                <div class="field-control">
+                  <select id="setting-personality" class="sr-select" tabindex="-1" aria-hidden="true">
+                    <option value="gentle">温柔</option>
+                    <option value="lively">活泼</option>
+                    <option value="aloof">高冷</option>
+                  </select>
+                  <div class="seg" role="radiogroup" aria-label="性格语气">
+                    <button type="button" role="radio" aria-checked="true" data-seg-for="setting-personality" data-value="gentle">温柔</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-personality" data-value="lively">活泼</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-personality" data-value="aloof">高冷</button>
+                  </div>
+                </div>
+              </label>
+              <div class="bubble-preview" aria-live="polite">
+                <div class="bp-head">
+                  <strong id="bubble-preview-name">三花</strong>
+                  <div class="bp-right">
+                    <span id="bubble-preview-period">实时气泡预览</span>
+                    <button id="refresh-dialogue" class="mini-link" type="button" title="换一句示例台词">换一句</button>
+                  </div>
+                </div>
+                <p id="bubble-preview-text">三花来陪你啦，今天也慢慢来。</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="card natural-card">
+            <div class="card-head natural-head">
+              <h2><i class="card-dot ink" aria-hidden="true"></i>自然动作图鉴</h2>
+              <div class="natural-toolbar">
+                <label class="field field-inline">
+                  <span>随机触发</span>
+                  <input id="setting-natural" class="switch-input" type="checkbox" role="switch">
+                </label>
+                <label class="field field-inline">
+                  <span class="sr-only">随机频率</span>
+                  <select id="setting-natural-frequency" class="sr-select" tabindex="-1" aria-hidden="true">
+                    <option value="low">较低（默认）</option>
+                    <option value="normal">标准</option>
+                    <option value="high">较高</option>
+                  </select>
+                  <div class="seg" role="radiogroup" aria-label="自然动作随机频率">
+                    <button type="button" role="radio" aria-checked="true" data-seg-for="setting-natural-frequency" data-value="low">较低</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-natural-frequency" data-value="normal">标准</button>
+                    <button type="button" role="radio" aria-checked="false" data-seg-for="setting-natural-frequency" data-value="high">较高</button>
+                  </div>
+                </label>
+              </div>
             </div>
             <div class="natural-preview" aria-label="自然动作预览">
-              <button class="secondary" type="button" data-natural-preview="stretch">伸懒腰</button>
-              <button class="secondary" type="button" data-natural-preview="groom">舔毛</button>
-              <button class="secondary" type="button" data-natural-preview="scratch">磨爪</button>
-              <button class="secondary" type="button" data-natural-preview="lieDown">趴下</button>
-              <button class="secondary" type="button" data-natural-preview="roll">翻肚</button>
-              <button class="secondary" type="button" data-natural-preview="greet">迎接</button>
-              <button class="secondary" type="button" data-natural-preview="wakeUp">叫醒</button>
+              <button class="pose-card" type="button" data-natural-preview="stretch" data-peak-frame="stretch_5.png">
+                <img src="../renderer/sprites/frames/stretch_5.png" alt="">
+                <span>伸懒腰</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="groom" data-peak-frame="groom_3.png">
+                <img src="../renderer/sprites/frames/groom_3.png" alt="">
+                <span>舔毛</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="scratch" data-peak-frame="scratch_1.png">
+                <img src="../renderer/sprites/frames/scratch_1.png" alt="">
+                <span>磨爪</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="lieDown" data-peak-frame="lieDown_4.png">
+                <img src="../renderer/sprites/frames/lieDown_4.png" alt="">
+                <span>趴下</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="roll" data-peak-frame="roll_6.png">
+                <img src="../renderer/sprites/frames/roll_6.png" alt="">
+                <span>翻肚</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="greet" data-peak-frame="greet_3.png">
+                <img src="../renderer/sprites/frames/greet_3.png" alt="">
+                <span>迎接</span>
+              </button>
+              <button class="pose-card" type="button" data-natural-preview="wakeUp" data-peak-frame="wakeUp_6.png">
+                <img src="../renderer/sprites/frames/wakeUp_6.png" alt="">
+                <span>叫醒</span>
+              </button>
+            </div>
+            <p class="pose-tip">点击卡片可立即在桌面预览（不受随机开关限制）；频率：较低 75–120 秒 / 标准 45–75 秒 / 较高 25–45 秒。</p>
+          </div>
+        </section>
+
+        <!-- 2. 声音 -->
+        <section class="page" data-page="sound">
+          <div class="card hero-note-card">
+            <div class="hero-note-art">
+              <img src="../renderer/sprites/frames/sleep_0.png" alt="">
+            </div>
+            <div class="hero-note-body">
+              <span class="badge-soft">静默陪伴模式</span>
+              <h2>当前版本不播放任何音效</h2>
+              <p class="description">为了保持专注低打扰，CalicoPet 当前不包含音频输出，也不放置无效开关。若你想调整桌宠的文字气泡或随机闲聊，可以前往「免打扰」。</p>
+              <button id="jump-to-dnd" class="secondary" type="button">前往气泡与台词设置</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2><i class="card-dot" aria-hidden="true"></i>预留声音选项</h2>
+            </div>
+            <label class="field muted">
+              <span>互动提示音<small>尚未提供音效播放，后续版本按需开放</small></span>
+              <input class="switch-input" type="checkbox" role="switch" disabled>
+            </label>
+          </div>
+        </section>
+
+        <!-- 3. 免打扰 -->
+        <section class="page" data-page="dnd">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2><i class="card-dot" aria-hidden="true"></i>可见性与休眠</h2>
+              </div>
+              <div class="field">
+                <span>隐藏桌宠<small>临时收起猫咪，不改写保存的暂停设置</small></span>
+                <button id="toggle-hidden" class="secondary" type="button">隐藏桌宠</button>
+              </div>
+              <div class="field">
+                <span>锁屏与系统休眠<small>自动停止运动循环，恢复后平滑续接</small></span>
+                <span class="pill pill-good">始终启用</span>
+              </div>
+            </div>
+
+            <div id="bubble-settings" class="card">
+              <div class="card-head">
+                <h2><i class="card-dot blush" aria-hidden="true"></i>气泡与台词</h2>
+                <span id="bubble-state-pill" class="pill">已开启</span>
+              </div>
+              <label class="field">
+                <span>显示气泡<small>总开关，关闭后立即隐藏当前气泡</small></span>
+                <input id="setting-bubbles" class="switch-input" type="checkbox" role="switch">
+              </label>
+              <label class="field">
+                <span>低频随机闲聊<small>约 3–5 分钟一次；移动、拖拽和暂停时不打扰</small></span>
+                <input id="setting-chatter" class="switch-input" type="checkbox" role="switch">
+              </label>
             </div>
           </div>
         </section>
 
-        <section class="page" data-page="sound">
-          <div class="card">
-            <h2>声音</h2>
-            <p class="description">当前版本不播放音效，不提供无效开关。此分类用于集中承接后续声音能力；台词与气泡控制位于「免打扰」。</p>
-            <label class="field muted"><span>互动提示音<small>尚未提供音效播放</small></span><input type="checkbox" disabled></label>
-          </div>
-        </section>
-
-        <section class="page" data-page="dnd">
-          <div class="card">
-            <h2>免打扰</h2>
-            <div class="field"><span>隐藏桌宠<small>不会改写保存的暂停设置</small></span><button id="toggle-hidden" class="secondary"></button></div>
-            <div class="field"><span>锁屏与系统休眠<small>自动停止运动循环，恢复后重新计时</small></span><span class="pill">始终启用</span></div>
-          </div>
-          <div id="bubble-settings" class="card">
-            <h2>气泡与台词</h2>
-            <label class="field"><span>显示气泡<small>总开关，关闭后立即隐藏当前气泡</small></span><input id="setting-bubbles" type="checkbox"></label>
-            <label class="field"><span>低频随机闲聊<small>约 3–5 分钟一次；移动、拖拽和暂停时不主动说话</small></span><input id="setting-chatter" type="checkbox"></label>
-          </div>
-        </section>
-
+        <!-- 4. 性能 -->
         <section class="page" data-page="performance">
           <div class="card">
-            <h2>性能</h2>
-            <label class="field"><span>电池供电时省电<small>运动更新目标由 60Hz 降为 30Hz</small></span><input id="setting-battery" type="checkbox"></label>
-            <div class="field"><span>静止绘制优化<small>复用遮罩位图，只在画面变化时重绘</small></span><span class="pill">始终启用</span></div>
+            <div class="card-head">
+              <h2><i class="card-dot" aria-hidden="true"></i>功耗与刷新策略</h2>
+            </div>
+            <div class="perf-strip">
+              <div class="perf-tile">
+                <strong>60 Hz</strong>
+                <span>插电流畅运动</span>
+              </div>
+              <div class="perf-tile accent">
+                <strong>30 Hz</strong>
+                <span>电池省电降频</span>
+              </div>
+              <div class="perf-tile">
+                <strong>0 重绘</strong>
+                <span>静止与隐藏休眠</span>
+              </div>
+            </div>
+            <label class="field">
+              <span>电池供电时省电<small>使用电池时将运动更新目标由 60Hz 降为 30Hz</small></span>
+              <input id="setting-battery" class="switch-input" type="checkbox" role="switch">
+            </label>
+            <div class="field">
+              <span>静止绘制与遮罩复用<small>缓存帧轮廓遮罩，只在画面变化时重绘并同步形状</small></span>
+              <span class="pill pill-good">始终启用</span>
+            </div>
           </div>
         </section>
 
+        <!-- 5. 插件 -->
         <section class="page" data-page="plugins">
           <div class="card">
-            <div class="card-heading"><h2>插件目录</h2><button id="open-plugins" class="secondary">打开目录</button></div>
-            <p class="description">这里展示 plugins 文件夹内容。外部插件宿主尚未启用，不会加载或执行目录中的代码。</p>
+            <div class="card-head">
+              <h2><i class="card-dot ink" aria-hidden="true"></i>本地插件目录</h2>
+              <div class="head-right">
+                <span class="pill">只读扫描 · 宿主未启用</span>
+                <button id="open-plugins" class="secondary" type="button">打开目录</button>
+              </div>
+            </div>
+            <p class="description">这里展示 <code>plugins</code> 文件夹中的子目录。外部插件宿主尚未启用，不会自动加载或执行目录中的任何代码。</p>
             <div id="plugin-list" class="plugin-list"></div>
           </div>
         </section>
 
+        <!-- 6. 外观与风格 -->
         <section class="page" data-page="appearance">
           <div class="card">
-            <h2>外观与显示</h2>
-            <label class="field"><span>显示倍率<small>保持原生像素最近邻放大</small></span>
-              <select id="setting-scale"><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="6">6×</option></select>
+            <div class="card-head">
+              <h2><i class="card-dot blush" aria-hidden="true"></i>界面风格</h2>
+              <select id="setting-theme" class="sr-select" tabindex="-1" aria-hidden="true">
+                <option value="warm">暖系现代</option>
+                <option value="pixel">像素手账</option>
+              </select>
+            </div>
+            <div class="theme-grid" role="radiogroup" aria-label="设置界面风格">
+              <button class="theme-option active" type="button" role="radio" aria-checked="true" data-theme-choice="warm">
+                <div class="theme-mini mini-warm" aria-hidden="true">
+                  <span class="tm-side"><i></i><i></i><i></i></span>
+                  <span class="tm-main"><i></i><i></i></span>
+                </div>
+                <div class="theme-meta">
+                  <strong>暖系现代</strong>
+                  <small>柔和暖石与细腻圆角，通透耐看</small>
+                </div>
+                <span class="theme-check">当前</span>
+              </button>
+              <button class="theme-option" type="button" role="radio" aria-checked="false" data-theme-choice="pixel">
+                <div class="theme-mini mini-pixel" aria-hidden="true">
+                  <span class="tm-side"><i></i><i></i><i></i></span>
+                  <span class="tm-main"><i></i><i></i></span>
+                </div>
+                <div class="theme-meta">
+                  <strong>像素手账</strong>
+                  <small>深棕墨线与硬投影，像素同源</small>
+                </div>
+                <span class="theme-check">当前</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2><i class="card-dot" aria-hidden="true"></i>桌宠显示</h2>
+              <span id="scale-dims-pill" class="pill">228 × 204 px</span>
+            </div>
+            <label class="field">
+              <span>显示倍率<small>保持原生 76×68 像素最近邻整数放大</small></span>
+              <div class="field-control">
+                <select id="setting-scale" class="sr-select" tabindex="-1" aria-hidden="true">
+                  <option value="2">2×</option>
+                  <option value="3">3×</option>
+                  <option value="4">4×</option>
+                  <option value="6">6×</option>
+                </select>
+                <div class="seg" role="radiogroup" aria-label="显示倍率">
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-scale" data-value="2">2×</button>
+                  <button type="button" role="radio" aria-checked="true" data-seg-for="setting-scale" data-value="3">3×</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-scale" data-value="4">4×</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-scale" data-value="6">6×</button>
+                </div>
+              </div>
             </label>
-            <label class="field"><span>显示器<small>自动模式遵循当前活动屏幕</small></span><select id="setting-display"></select></label>
-            <label class="field"><span>窗口置顶<small>保持猫咪位于普通窗口上方</small></span><input id="setting-top" type="checkbox"></label>
+            <label class="field">
+              <span>显示器<small>自动模式遵循当前活动屏幕</small></span>
+              <select id="setting-display" class="select-input"></select>
+            </label>
+            <label class="field">
+              <span>窗口置顶<small>保持猫咪位于普通窗口上方</small></span>
+              <input id="setting-top" class="switch-input" type="checkbox" role="switch">
+            </label>
           </div>
         </section>
 
+        <!-- 7. 关于 -->
         <section class="page" data-page="about">
           <div class="card about-card">
-            <span class="about-mark" aria-hidden="true">猫</span>
+            <div class="about-stage">
+              <img id="about-sprite" src="../renderer/sprites/frames/greet_3.png" alt="挥手打招呼的三花猫">
+            </div>
             <h2>CalicoPet</h2>
-            <p id="about-version"></p>
-            <p class="description">一只安静的像素风三花猫。保留原生像素、低打扰交互和本地配置。</p>
-            <button id="open-repository" class="secondary">访问 GitHub 项目</button>
+            <p id="about-version" class="about-ver"></p>
+            <p class="description">一只安静的像素风三花猫。保留原生像素、低打扰交互与本机持久化配置。</p>
+            <div class="about-pills">
+              <span class="pill">76×68 原生像素</span>
+              <span class="pill">14 组 / 126 帧动作</span>
+              <span class="pill">零联网本地配置</span>
+            </div>
+            <button id="open-repository" class="secondary" type="button">访问 GitHub 项目</button>
           </div>
         </section>
       </div>
-      <footer><span id="settings-status" role="status">所有设置保存在本机</span></footer>
+
+      <footer>
+        <span class="status-wrap">
+          <i id="status-dot" class="status-dot" aria-hidden="true"></i>
+          <span id="settings-status" role="status">所有设置保存在本机</span>
+        </span>
+        <span class="footer-note">像素最近邻 · 76×68 原生栅格</span>
+      </footer>
     </section>
   </main>
   <script type="module" src="settings.js"></script>

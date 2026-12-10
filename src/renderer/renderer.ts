@@ -43,6 +43,10 @@ let lastTapAt = 0;
 let lastTapPos = { x: 0, y: 0 };
 const LONG_PRESS_MS = 180;
 const DOUBLE_TAP_MS = 280;
+/** Gesture thresholds in CSS/DIP screen pixels (screenX/Y are already DIPs). */
+const DRAG_START_DISTANCE_DIP = 6;
+const CLICK_MOVE_THRESHOLD_DIP = 7;
+const DOUBLE_TAP_RADIUS_DIP = 10;
 /** last time the pointer produced a drag event; a stale value means a lost drag */
 let lastDragAt = 0;
 /** latest pointer position in SCREEN coordinates (windowRect + client) */
@@ -84,16 +88,22 @@ let maskKey = '';
 let shapeKey = '';
 /** the mask the native window shape was last built from (see syncWindowShape) */
 let shapeMask: Uint8Array | null = null;
+/** cached alpha masks per (frame.src, facing, scale); cleared when scale changes */
+const maskCache = new Map<string, { data: Uint8Array; w: number; h: number }>();
 
 function sameMask(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  if (a === b) return a !== null;
   return a !== null && b !== null && a.length === b.length && a.every((cell, index) => cell === b[index]);
 }
 let shapeRectCount = 0;
 let shapeRevision = 0;
 /** scratch canvas for mask rasterisation, reused across rebuilds */
 const maskCanvas = document.createElement('canvas');
+const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
 /** test-only clean reference captured at the same instant as the real draw */
 const referenceCanvas = document.createElement('canvas');
+/** last devicePixelRatio sized into the visible canvas backing store */
+let lastDpr = 0;
 
 /** input counters, published in diagnostics so a drag regression stays visible */
 const inputStats = { down: 0, up: 0, move: 0, hit: 0, dragStarts: 0, cancel: 0, mask: false, maskCell: '' };
@@ -284,7 +294,10 @@ function applyFrame(frame: FrameInfo): void {
   pad = frame.pad;
   // the pet's position is in work-area coordinates and does NOT change when the
   // window moves -- the window is the thing that follows the pet, not vice versa
-  if (pet) pet.setArea({ ...workArea });
+  if (pet) {
+    pet.setArea({ ...workArea });
+    syncCanvasDpr();
+  }
 }
 
 /** the sprite's bottom-centre in window-local coordinates (what drawing needs) */
@@ -310,6 +323,7 @@ function layoutCanvas(): void {
   // while draw() also translated by `pad`: the sprite was offset twice and its
   // right/bottom edge was clipped by the smaller canvas.
   const dpr = window.devicePixelRatio || 1;
+  lastDpr = dpr;
   const cssW = pet.spriteW + pad * 2;
   const cssH = pet.spriteH + pad * 2;
   canvas.width = Math.max(1, Math.round(cssW * dpr));
@@ -319,6 +333,15 @@ function layoutCanvas(): void {
   canvas.style.left = '0';
   canvas.style.top = '0';
   ctx.imageSmoothingEnabled = false;
+}
+
+/** Resize the backing store when moving across monitors with different DPI scaling. */
+function syncCanvasDpr(): boolean {
+  const dpr = window.devicePixelRatio || 1;
+  if (dpr === lastDpr) return false;
+  layoutCanvas();
+  lastDrawKey = '';
+  return true;
 }
 
 function applyScale(): void {
@@ -459,6 +482,7 @@ function wireIpc(): void {
     if (next.scale !== prev.scale) {
       pet.setScale(next.scale);
       applyScale();
+      maskCache.clear();
       maskKey = '';                 // sprite size changed: rebuild the hit mask
       window.pet.requestFrame();    // main resizes the window, then sends it back
     }
@@ -689,7 +713,7 @@ function updateDrag(x: number, y: number): void {
 
 function finishDrag(allowPat = true): void {
   if (!dragging) return;
-  const wasClick = dragMoved < 7 * (window.devicePixelRatio || 1);
+  const wasClick = dragMoved < CLICK_MOVE_THRESHOLD_DIP;
   dragging = false;
   if (pointerId !== null && canvas.releasePointerCapture) {
     try { canvas.releasePointerCapture(pointerId); } catch { /* already gone */ }
@@ -838,7 +862,7 @@ function queueTap(p: { x: number; y: number }): void {
   if (cfg.paused || !activityActive || !hitTest(p.x, p.y)) return;
   const now = performance.now();
   const isDouble = tapTimer !== null && now - lastTapAt <= DOUBLE_TAP_MS &&
-    Math.hypot(p.x - lastTapPos.x, p.y - lastTapPos.y) <= 10 * (window.devicePixelRatio || 1);
+    Math.hypot(p.x - lastTapPos.x, p.y - lastTapPos.y) <= DOUBLE_TAP_RADIUS_DIP;
   if (isDouble) {
     cancelTap();
     idle.noteInteraction();
@@ -903,7 +927,7 @@ function wireInput(): void {
     lastPointerMove = performance.now();
     if (pendingPress && e.pointerId === pendingPress.id && changed) {
       const distance = Math.hypot(p.x - pendingPress.x, p.y - pendingPress.y);
-      if (distance >= 6 * (window.devicePixelRatio || 1)) startPendingDrag(p);
+      if (distance >= DRAG_START_DISTANCE_DIP) startPendingDrag(p);
     }
     // Windows synthesises pointermove events when the window moves underneath
     // a stationary cursor. They carry a new clientX/clientY but the SAME
@@ -1111,12 +1135,16 @@ function loop(now: number): void {
   // dragged, and rebuilding meant a full getImageData readback per frame.
   const key = `${frame.src}|${pet.facing}|${pet.scale}`;
   if (key !== maskKey) {
-    buildMask(frame, pet.facing > 0);
+    buildMask(frame, pet.facing > 0, key);
     maskKey = key;
   }
 
   // keep the window glued to the pet: this is what makes clicks land on the cat
   reportPosition();
+
+  // Keep the backing store aligned if the window moved to a display with a
+  // different DPI scaling factor or the user changed display scaling live.
+  syncCanvasDpr();
 
   // Repaint only when something draw() consumes actually changed: the frame,
   // its placement, the facing/scale (in `key`), the breath phase, the squash
@@ -1125,7 +1153,7 @@ function loop(now: number): void {
   // redrawn 60 times a second -- that full-rate redraw was pure idle cost.
   const drawKey =
     `${key}|${Math.round(local.x)}|${Math.round(local.y)}` +
-    `|${breathing ? 1 : 0}|${Math.round(pet.squashFactor * 1000)}|${window.devicePixelRatio || 1}`;
+    `|${breathing ? 1 : 0}|${Math.round(pet.squashFactor * 1000)}|${lastDpr}`;
   if (drawKey !== lastDrawKey) {
     lastDrawKey = drawKey;
     draw();
@@ -1154,50 +1182,70 @@ function loop(now: number): void {
  * Cells are in sprite-local space. `flip` mirrors the artwork, which is drawn
  * facing LEFT, so it is true whenever the cat faces right.
  */
-function buildMask(img: HTMLImageElement, flip: boolean): void {
+function buildMask(img: HTMLImageElement, flip: boolean, key: string): void {
   const w = pet.spriteW;
   const h = pet.spriteH;
   // size in CSS pixels on purpose: hitTest converts the pointer into CSS-pixel
   // sprite coordinates, so the mask must be indexed in those units (sizing it in
   // device pixels would still give the right cell count at dpr=1, which is why
   // this looked fine, but it would break on a scaled display).
-  // Resizing also wipes the canvas and resets its context state, which is what
-  // makes reuse safe between rebuilds of different scales.
-  maskCanvas.width = w;
-  maskCanvas.height = h;
-  const octx = maskCanvas.getContext('2d', { willReadFrequently: true })!;
-  octx.imageSmoothingEnabled = false;
+  // Reallocate the scratch canvas only when the scale changes; on same-size
+  // frame switches a clearRect avoids repeatedly discarding the backing store.
+  if (maskCanvas.width !== w || maskCanvas.height !== h) {
+    maskCanvas.width = w;
+    maskCanvas.height = h;
+  } else {
+    maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+    maskCtx.clearRect(0, 0, w, h);
+  }
+  maskCtx.imageSmoothingEnabled = false;
   // the sprite is drawn bottom-centred on its own canvas; mirror it around that
   // canvas's own centre in a single pass when the cat faces right
   if (flip) {
-    octx.save();
-    octx.translate(w, 0);
-    octx.scale(-1, 1);
-    octx.drawImage(img, 0, 0, w, h);
-    octx.restore();
+    maskCtx.save();
+    maskCtx.translate(w, 0);
+    maskCtx.scale(-1, 1);
+    maskCtx.drawImage(img, 0, 0, w, h);
+    maskCtx.restore();
   } else {
-    octx.drawImage(img, 0, 0, w, h);
+    maskCtx.drawImage(img, 0, 0, w, h);
   }
+
+  // Reuse the alpha mask for frames already rasterised at this facing and scale
+  // so looping animations (walk/sit/idle) avoid repeated getImageData readbacks.
+  const cached = maskCache.get(key);
+  if (cached) {
+    maskW = cached.w;
+    maskH = cached.h;
+    spriteMask = cached.data;
+    return;
+  }
+
   maskW = Math.ceil(w / MASK_CELL);
   maskH = Math.ceil(h / MASK_CELL);
-  const data = octx.getImageData(0, 0, w, h).data;
+  const data = maskCtx.getImageData(0, 0, w, h).data;
   const next = new Uint8Array(maskW * maskH);
   // A cell is part of the native shape if it contains ANY visible pixel. This
   // prevents the OS region from shaving off sparse whiskers and edge pixels.
-  const need = 1;
   for (let cy = 0; cy < maskH; cy++) {
+    const y0 = cy * MASK_CELL;
+    const y1 = Math.min(y0 + MASK_CELL, h);
     for (let cx = 0; cx < maskW; cx++) {
-      let hits = 0;
       const x0 = cx * MASK_CELL;
-      const y0 = cy * MASK_CELL;
-      for (let y = y0; y < Math.min(y0 + MASK_CELL, h); y++) {
-        for (let x = x0; x < Math.min(x0 + MASK_CELL, w); x++) {
-          if (data[(y * w + x) * 4 + 3] > 24) hits++;
+      const x1 = Math.min(x0 + MASK_CELL, w);
+      let visible = false;
+      for (let y = y0; y < y1 && !visible; y++) {
+        for (let x = x0; x < x1; x++) {
+          if (data[(y * w + x) * 4 + 3] > 24) {
+            visible = true;
+            break;
+          }
         }
       }
-      if (hits >= need) next[cy * maskW + cx] = 1;
+      if (visible) next[cy * maskW + cx] = 1;
     }
   }
+  maskCache.set(key, { data: next, w: maskW, h: maskH });
   spriteMask = next;
   inputStats.mask = true;
   inputStats.maskCell = `${maskW}x${maskH}`;

@@ -20,8 +20,10 @@ window.bubble.onShow((payload) => {
 });
 
 window.bubble.onPlacement(({ placement, tailX }) => {
+  const isBelow = placement === 'below';
+  document.body.classList.toggle('below', isBelow);
   const card = document.getElementById('bubble-card')!;
-  card.classList.toggle('below', placement === 'below');
+  card.classList.toggle('below', isBelow);
   const safeX = Math.max(24, Math.min(316, Number.isFinite(tailX) ? tailX : 170));
   card.style.setProperty('--tail-x', `${safeX - 10}px`);
 });

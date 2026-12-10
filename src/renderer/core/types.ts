@@ -16,7 +16,8 @@ export interface PetMeta {
   anims: Record<string, AnimMeta>;
 }
 
-/** One animation channel: a named frame sequence with its own clock. */export interface Channel {
+/** One animation channel: a named frame sequence with its own clock. */
+export interface Channel {
   /** base animation from the atlas, e.g. "sit" */
   base: string;
   /** transient override, e.g. "pat" -- cleared when it finishes */

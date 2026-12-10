@@ -3,6 +3,7 @@ export type PetScale = 2 | 3 | 4 | 6;
 export type RoamSpeed = 'slow' | 'normal' | 'fast';
 export type PetPersonality = 'gentle' | 'lively' | 'aloof';
 export type NaturalFrequency = 'low' | 'normal' | 'high';
+export type SettingsTheme = 'warm' | 'pixel';
 
 export interface PetConfig {
   configVersion: 1;
@@ -24,4 +25,5 @@ export interface PetConfig {
   randomChatter: boolean;
   naturalEnabled: boolean;
   naturalFrequency: NaturalFrequency;
+  settingsTheme: SettingsTheme;
 }

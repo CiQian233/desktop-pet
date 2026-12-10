@@ -1854,18 +1854,29 @@ export async function runProbe(diag: SmokeDiag, ctx: ProbeContext): Promise<Reco
     await new Promise((r) => setTimeout(r, 140));
     const edgeBounds = bubble.getContentBounds();
     const edgeRect = currentWindowRect();
-    const edge = await bubble.webContents.executeJavaScript(`({
-      label: document.getElementById('bubble-period').textContent,
-      below: document.getElementById('bubble-card').classList.contains('below'),
-      tailX: parseFloat(document.getElementById('bubble-card').style.getPropertyValue('--tail-x')),
-      text: document.getElementById('bubble-text').textContent,
-    })`, true) as { label: string; below: boolean; tailX: number; text: string };
+    const edge = await bubble.webContents.executeJavaScript(`(() => {
+      const tail = document.querySelector('.bubble-tail').getBoundingClientRect();
+      return {
+        label: document.getElementById('bubble-period').textContent,
+        below: document.getElementById('bubble-card').classList.contains('below'),
+        bodyBelow: document.body.classList.contains('below'),
+        tailX: parseFloat(document.getElementById('bubble-card').style.getPropertyValue('--tail-x')),
+        tailTop: tail.top,
+        tailBottom: tail.bottom,
+        viewportH: window.innerHeight,
+        text: document.getElementById('bubble-text').textContent,
+      };
+    })()`, true) as {
+      label: string; below: boolean; bodyBelow: boolean; tailX: number;
+      tailTop: number; tailBottom: number; viewportH: number; text: string;
+    };
     const expectedTailX = Math.max(24, Math.min(316,
       Math.round(edgeRect.x + edgeRect.width / 2 - edgeBounds.x))) - 10;
     const edgeInside = edgeBounds.x >= area.x && edgeBounds.y >= area.y &&
       edgeBounds.x + edgeBounds.width <= area.x + area.width && edgeBounds.y + edgeBounds.height <= area.y + area.height;
     const periodLabel = edge.label === '清晨';
-    const belowPlacement = edge.below;
+    const belowPlacement = edge.below && edge.bodyBelow;
+    const tailUncropped = edge.tailTop >= 0 && edge.tailBottom <= edge.viewportH;
     const tailFollows = Number.isFinite(edge.tailX) && Math.abs(edge.tailX - expectedTailX) <= 1;
 
     patch({ bubblesEnabled: false });
@@ -1882,9 +1893,9 @@ export async function runProbe(diag: SmokeDiag, ctx: ProbeContext): Promise<Reco
       settingsReport.hasBubbleControls && samples.morning.period === 'morning' && samples.night.period === 'night' &&
       !!spoken?.text.includes('测试团子') && shown.name === '测试团子' && shown.text === spoken.text &&
       shown.shown && visible && inside && !!edgeSpoken?.text && edge.text === edgeSpoken.text &&
-      periodLabel && belowPlacement && tailFollows && edgeInside && hiddenOnDisable && blocked && randomOff;
+      periodLabel && belowPlacement && tailUncropped && tailFollows && edgeInside && hiddenOnDisable && blocked && randomOff;
     return { dialogueCheck: { settings: settingsReport, samples, spoken, shown, visible, inside,
-      periodLabel, belowPlacement, tailFollows, edgeInside, hiddenOnDisable, blocked, randomOff, ok } };
+      periodLabel, belowPlacement, tailUncropped, tailTop: edge.tailTop, tailFollows, edgeInside, hiddenOnDisable, blocked, randomOff, ok } };
   }
 
   if (TEST_PROBE === 'settings') {

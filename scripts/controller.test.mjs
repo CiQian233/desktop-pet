@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PetController } from '../dist/renderer/renderer/core/controller.js';
+import { PetController, ROAM_SPEED_PX } from '../dist/renderer/renderer/core/controller.js';
 
 function createPet(area = { x: 0, y: 0, width: 1000, height: 800 }) {
   const atlas = { width: 76, height: 68 };
@@ -98,4 +98,22 @@ test('gravity is never held: a falling cat lands even while an animation plays',
   }
   assert.equal(pet.y, 800);
   assert.equal(pet.onGround, true);
+});
+
+test('roam velocity vector matches the configured walk speed on diagonal legs', () => {
+  const random = Math.random;
+  Math.random = () => 0.1;
+  try {
+    const pet = createPet();
+    pet.mode = 'roam';
+    pet.restore(700, 780, 1);
+    pet.update(1 / 60, { dragging: false, pointer: { x: 0, y: 0 }, roamSpeed: 'normal' });
+    const speed = Math.hypot(pet.vx, pet.vy);
+    assert.ok(
+      Math.abs(speed - ROAM_SPEED_PX.normal) < 0.01,
+      `expected velocity magnitude ${ROAM_SPEED_PX.normal}, got ${speed} (vx=${pet.vx}, vy=${pet.vy})`,
+    );
+  } finally {
+    Math.random = random;
+  }
 });

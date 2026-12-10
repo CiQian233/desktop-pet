@@ -1,208 +1,133 @@
-"""Low-frequency natural poses built from the existing high-density pixel cat.
+"""Low-frequency natural poses built directly from the structured pose engine.
 
-Every frame stays on the original 76 x 68 native raster. Transformations operate
-on palette pixels (never interpolated RGB), then reuse the same exterior-only
-outline pass as the base sprites.
+Every frame stays on the 76x68 native raster, uses the exact 22-colour palette,
+and shares the single exterior-only outline pass (`unify_outer_outline`).
 """
 
 from __future__ import annotations
 
-from PIL import Image
-
-from chibi_hd import Params, chibi
+from chibi_hd import Params, chibi, render_belly_roll, render_stretch
 from pixel import Canvas
-from palette import EMPTY, PALETTE
-
-W, H = 76, 68
-
-
-def scaled(source: Canvas, sx: float, sy: float, dx: int = 0, dy: int = 0) -> Canvas:
-    """Nearest-neighbour content scaling, anchored to the original ground line."""
-    points = [(x, y) for y in range(source.h) for x in range(source.w) if source.grid[y][x] != EMPTY]
-    x0 = min(x for x, _ in points)
-    x1 = max(x for x, _ in points)
-    y0 = min(y for _, y in points)
-    y1 = max(y for _, y in points)
-    sw, sh = x1 - x0 + 1, y1 - y0 + 1
-    tw = max(1, min(W - 4, round(sw * sx)))
-    th = max(1, min(H - 4, round(sh * sy)))
-    ox = (W - tw) // 2 + dx
-    oy = H - 3 - th + dy
-    out = Canvas(W, H)
-    for y in range(th):
-        source_y = y0 + min(sh - 1, int(y * sh / th))
-        for x in range(tw):
-            source_x = x0 + min(sw - 1, int(x * sw / tw))
-            out.put(ox + x, oy + y, source.grid[source_y][source_x])
-    out.unify_outer_outline()
-    return out
-
-
-RGBA_TO_CHAR = {(*rgb, 255): ch for ch, rgb in PALETTE.items()}
-
-
-def transform(source: Canvas, sx: float = 1.0, sy: float = 1.0,
-              angle: float = 0.0, dx: int = 0, dy: int = 0) -> Canvas:
-    """Nearest-neighbour scale/rotate for the selected candidate poses."""
-    image = Image.fromarray(source.to_array(1), "RGBA")
-    box = image.getchannel("A").getbbox()
-    if not box:
-        return Canvas(W, H)
-    image = image.crop(box)
-    image = image.resize((max(1, round(image.width * sx)),
-                          max(1, round(image.height * sy))), Image.Resampling.NEAREST)
-    if angle:
-        image = image.rotate(angle, Image.Resampling.NEAREST, expand=True)
-    factor = min(1.0, (W - 4) / image.width, (H - 4) / image.height)
-    if factor < 1.0:
-        image = image.resize((max(1, round(image.width * factor)),
-                              max(1, round(image.height * factor))), Image.Resampling.NEAREST)
-    out = Canvas(W, H)
-    ox = (W - image.width) // 2 + dx
-    oy = H - 3 - image.height + dy
-    pixels = image.load()
-    for y in range(image.height):
-        for x in range(image.width):
-            rgba = pixels[x, y]
-            if rgba[3]:
-                out.put(ox + x, oy + y, RGBA_TO_CHAR.get(tuple(rgba), EMPTY))
-    out.unify_outer_outline()
-    return out
-
-
-def tongue(source: Canvas, side: int = -1, length: int = 2) -> Canvas:
-    """Small pink tongue used by the selected slow-lick candidate."""
-    out = Canvas(W, H)
-    out.grid = [list(row) for row in source.grid]
-    x = 35 + side * 5
-    for i in range(length):
-        out.put(x, 33 + i, "P")
-        if i == length - 1:
-            out.put(x + side, 33 + i, "P")
-    out.unify_outer_outline()
-    return out
-
-
-def flip_vertical(source: Canvas) -> Canvas:
-    out = Canvas(source.w, source.h)
-    out.grid = [list(row) for row in reversed(source.grid)]
-    out.unify_outer_outline()
-    return out
-
-
-def flip_horizontal(source: Canvas) -> Canvas:
-    out = source.flip_h()
-    out.unify_outer_outline()
-    return out
 
 
 def natural_anims() -> dict[str, tuple[str, float, bool, list[Canvas]]]:
-    stand = chibi(Params(gait=1, look=0.3))
-    # User-selected candidate B: a gentle back-arch instead of the original
-    # mostly vertical resize. Selected key poses are retained; bridge poses only
-    # smooth their entry, return and largest angular changes.
+    # 1. stretch: 12f @ 7.0fps -- cat-bow stretch (low chest, outstretched paws, high rump)
     stretch = [
-        chibi(Params()),
-        # Entry/return bridges compensate for transform()'s cropped-bounds
-        # centring. The selected key poses below remain byte-for-byte intact.
-        transform(stand, 0.99, 0.98, dx=5),
-        transform(stand, 0.98, 0.97, dx=2),
-        transform(stand, 0.98, 0.96),
-        transform(stand, 0.96, 0.99, -2.5),
-        transform(stand, 0.94, 1.02, -5),
-        transform(stand, 0.92, 1.07, -10, dx=-1),
-        transform(stand, 0.94, 1.04, 6, dx=1),
-        transform(stand, 0.97, 0.99),
-        transform(stand, 0.98, 1.00, dx=4),
-        chibi(Params(blink=1)),
-        chibi(Params()),
+        render_stretch(0.00),
+        render_stretch(0.28, blink=1),
+        render_stretch(0.58, blink=1, mood="happy"),
+        render_stretch(0.84, blink=2, mood="happy"),
+        render_stretch(1.00, blink=2, mood="happy", mouth="yawn", tail_wave=0.25),
+        render_stretch(1.00, blink=2, mood="happy", mouth="yawn", tail_wave=0.50, head_nod=0.5),
+        render_stretch(1.00, blink=2, mood="happy", mouth="smile", tail_wave=0.15),
+        render_stretch(0.82, blink=2, mood="happy", tail_wave=-0.10),
+        render_stretch(0.54, blink=1),
+        render_stretch(0.28, blink=0),
+        render_stretch(0.10, blink=1),
+        render_stretch(0.00),
     ]
-    # User-selected candidate B: slower side licks with a visible tongue.
-    groom_base = [
-        chibi(Params(gait=1, look=-1, blink=blink, squash=squash))
-        for blink, squash in ((1, 1), (2, 1), (2, 2), (2, 2), (1, 1), (2, 1))
-    ]
+
+    # 2. groom: 12f @ 7.0fps -- grounded paw raise -> lick paw -> wash ear/cheek -> lower paw
     groom = [
         chibi(Params()),
-        transform(groom_base[0], 1, 1, -1, dx=5),
-        transform(groom_base[0], 1, 1, -2, dx=2),
-        transform(groom_base[0], 1, 1, -3),
-        transform(tongue(groom_base[1], -1, 1), 1, 1, -5),
-        transform(tongue(groom_base[2], -1, 3), 1, 1, -7),
-        transform(tongue(groom_base[3], -1, 2), 1, 1, -5),
-        transform(tongue(groom_base[4], -1, 1), 1, 1, -3),
-        transform(groom_base[5], 1, 1, -2),
-        transform(groom_base[5], 1, 1, -1, dx=4, dy=1),
+        chibi(Params(paw_l_pos=(24.5, 48.0), paw_l_in_front=True, head_dy=0.8, head_tilt=-0.20, look=-0.4, look_y=0.5)),
+        chibi(Params(paw_l_pos=(26.0, 38.5), paw_l_in_front=True, blink=1, head_dy=1.4, head_tilt=-0.38, mouth="lick", tongue_dx=-2.0, tongue_len=1.4)),
+        chibi(Params(paw_l_pos=(26.5, 36.8), paw_l_in_front=True, blink=2, mood="happy", head_dy=1.8, head_tilt=-0.45, mouth="lick", tongue_dx=-2.8, tongue_len=2.1)),
+        chibi(Params(paw_l_pos=(25.8, 37.8), paw_l_in_front=True, blink=2, mood="happy", head_dy=1.4, head_tilt=-0.38, mouth="lick", tongue_dx=-2.0, tongue_len=1.4)),
+        chibi(Params(paw_l_pos=(19.5, 23.5), paw_l_in_front=True, blink=2, mood="happy", head_dy=1.0, head_tilt=-0.65, ear_flat=0.30, tail_swing=0.15)),
+        chibi(Params(paw_l_pos=(21.5, 33.5), paw_l_in_front=True, blink=2, mood="happy", head_dy=2.0, head_tilt=-0.40, ear_flat=0.15, tail_swing=0.25)),
+        chibi(Params(paw_l_pos=(19.0, 22.0), paw_l_in_front=True, blink=2, mood="happy", head_dy=0.8, head_tilt=-0.70, ear_flat=0.34, tail_swing=0.20)),
+        chibi(Params(paw_l_pos=(22.0, 35.0), paw_l_in_front=True, blink=1, head_dy=1.6, head_tilt=-0.35, tail_swing=0.10)),
+        chibi(Params(paw_l_pos=(24.0, 48.0), paw_l_in_front=True, blink=0, head_dy=0.6, head_tilt=-0.15)),
+        chibi(Params(blink=1, tail_swing=0.05)),
         chibi(Params()),
     ]
+
+    # 3. scratch: 10f @ 8.5fps -- focused forward lean + alternating front-paw floor claw rakes
     scratch = [
-        chibi(Params(look=0.4)),
-        chibi(Params(gait=1, look=0.6, tail_swing=0.2)),
-        chibi(Params(gait=0, look=0.5, blink=1)),
-        chibi(Params(gait=-1, look=0.6, tail_swing=-0.2)),
-        chibi(Params(gait=1, look=0.5, tail_swing=0.1)),
-        chibi(Params(look=0.2)),
+        chibi(Params(look=-0.3, look_y=0.5, head_dy=1.0)),
+        chibi(Params(reach_l=0.95, reach_r=0.05, head_dx=-1.5, head_dy=3.0, squash=0.6, look=-0.6, look_y=0.9, tail_swing=0.30, tail_lift=0.25)),
+        chibi(Params(reach_l=0.25, reach_r=0.35, head_dx=-1.2, head_dy=3.6, squash=1.0, look=-0.4, look_y=0.9, tail_swing=0.10, tail_lift=0.20)),
+        chibi(Params(reach_l=0.05, reach_r=0.95, head_dx=-1.5, head_dy=3.0, squash=0.6, look=-0.6, look_y=0.9, tail_swing=-0.25, tail_lift=0.25)),
+        chibi(Params(reach_l=0.35, reach_r=0.25, head_dx=-1.2, head_dy=3.6, squash=1.0, look=-0.4, look_y=0.9, tail_swing=-0.05, tail_lift=0.20)),
+        chibi(Params(reach_l=1.00, reach_r=0.05, head_dx=-1.6, head_dy=3.0, squash=0.6, look=-0.6, look_y=0.9, tail_swing=0.32, tail_lift=0.25)),
+        chibi(Params(reach_l=0.20, reach_r=0.30, head_dx=-1.0, head_dy=3.2, squash=0.8, look=-0.3, look_y=0.8, tail_swing=0.10, tail_lift=0.15)),
+        chibi(Params(reach_l=0.05, reach_r=0.75, head_dx=-1.2, head_dy=2.6, squash=0.5, look=-0.4, look_y=0.7, tail_swing=-0.15, tail_lift=0.15)),
+        chibi(Params(head_dy=1.0, blink=1, tail_swing=0.05)),
+        chibi(Params()),
     ]
+
+    # 4. lieDown: 10f @ 5.5fps -- tucked-paw loaf settle + comfy pause + smooth rise to sit
     lie_down = [
         chibi(Params()),
-        chibi(Params(squash=1, blink=1)),
-        scaled(chibi(Params(squash=2, blink=2, mood="sleepy")), 1.02, 0.95, dx=3),
-        scaled(chibi(Params(squash=2, blink=2, mood="sleepy")), 1.03, 0.90),
-        scaled(chibi(Params(squash=2, blink=2, mood="sleepy")), 1.08, 0.80),
-        scaled(chibi(Params(squash=2, blink=2, mood="sleepy", tail_swing=-0.1)), 1.08, 0.82),
-        scaled(chibi(Params(squash=1, blink=2, mood="sleepy")), 1.05, 0.86),
+        chibi(Params(loaf=0.30, blink=1, tail_swing=0.10)),
+        chibi(Params(loaf=0.65, blink=1, mood="sleepy", ear_flat=0.12)),
+        chibi(Params(loaf=0.92, blink=2, mood="sleepy", ear_flat=0.18)),
+        chibi(Params(loaf=1.00, blink=2, mood="sleepy", ear_flat=0.20, squash=0.4, tail_swing=0.12)),
+        chibi(Params(loaf=1.00, blink=2, mood="sleepy", ear_flat=0.20, squash=0.6, tail_swing=-0.08)),
+        chibi(Params(loaf=0.95, blink=1, mood="sleepy", ear_flat=0.15)),
+        chibi(Params(loaf=0.62, blink=1)),
+        chibi(Params(loaf=0.28, blink=0)),
+        chibi(Params()),
     ]
-    sleepy = chibi(Params(squash=2, blink=2, mood="sleepy"))
-    # User-selected candidate C: an actual side roll through rotated poses.
+
+    # 5. roll: 16f @ 6.5fps -- sit -> loaf -> grounded belly-up wiggle with 4 paws -> loaf -> sit
     roll = [
         chibi(Params()),
-        transform(sleepy, 0.98, 0.98, -15, dx=7, dy=5),
-        transform(sleepy, 0.96, 0.96, -25, dx=4, dy=3),
-        transform(sleepy, 0.95, 0.95, -30, dx=1, dy=1),
-        transform(sleepy, 0.94, 0.94, -35),
-        transform(sleepy, 0.91, 0.91, -55),
-        transform(sleepy, 0.88, 0.88, -75),
-        transform(sleepy, 0.86, 0.86, -95),
-        transform(sleepy, 0.85, 0.85, -105, dy=1),
-        transform(sleepy, 0.84, 0.84, -115),
-        transform(sleepy, 0.86, 0.86, -160),
-        transform(sleepy, 0.84, 0.84, -205),
-        transform(sleepy, 0.87, 0.87, -252.5, dy=-2),
-        transform(sleepy, 0.90, 0.90, -300),
-        transform(sleepy, 0.93, 0.93, -330, dx=3),
+        chibi(Params(loaf=0.45, blink=1, head_tilt=-0.2)),
+        chibi(Params(loaf=0.90, blink=2, mood="happy", head_tilt=-0.35)),
+        render_belly_roll(0.22, wiggle=0.0, blink=2, mood="happy"),
+        render_belly_roll(0.55, wiggle=0.3, blink=2, mood="happy", tail_tap=0.2),
+        render_belly_roll(0.85, wiggle=0.8, blink=2, mood="happy", tail_tap=0.5),
+        render_belly_roll(1.00, wiggle=1.5, blink=2, mood="happy", tail_tap=0.8),
+        render_belly_roll(1.00, wiggle=2.8, blink=2, mood="happy", tail_tap=0.2),
+        render_belly_roll(1.00, wiggle=4.1, blink=2, mood="happy", tail_tap=0.9),
+        render_belly_roll(1.00, wiggle=5.2, blink=2, mood="happy", tail_tap=0.3),
+        render_belly_roll(0.85, wiggle=5.8, blink=2, mood="happy", tail_tap=0.1),
+        render_belly_roll(0.55, wiggle=6.1, blink=2, mood="happy"),
+        render_belly_roll(0.22, wiggle=0.0, blink=1, mood="neutral"),
+        chibi(Params(loaf=0.85, blink=1)),
+        chibi(Params(loaf=0.40, blink=0)),
         chibi(Params()),
     ]
+
+    # 6. greet: 9f @ 7.0fps -- perk up -> lift left paw with pink pad and wave twice -> sit
     greet = [
         chibi(Params()),
-        chibi(Params(blink=2, squash=1, tail_swing=0.3)),
-        chibi(Params(look=0.8, tail_swing=1.0)),
-        chibi(Params(look=0.8, blink=1, tail_swing=0.8)),
-        chibi(Params(look=0.8, tail_swing=0.5)),
+        chibi(Params(paw_l_pos=(22.5, 48.0), paw_l_pad=True, head_dy=-0.8, head_tilt=0.25, tail_swing=0.35, tail_lift=0.35)),
+        chibi(Params(paw_l_pos=(17.5, 38.0), paw_l_pad=True, head_dy=-1.2, head_tilt=0.45, mouth="smile", blush=True, tail_swing=0.80, tail_lift=0.55)),
+        chibi(Params(paw_l_pos=(14.5, 34.5), paw_l_pad=True, blink=2, mood="happy", head_dy=-1.2, head_tilt=0.55, mouth="smile", blush=True, tail_swing=1.00, tail_lift=0.65)),
+        chibi(Params(paw_l_pos=(19.5, 36.5), paw_l_pad=True, blink=0, head_dy=-1.0, head_tilt=0.30, mouth="smile", blush=True, tail_swing=0.55, tail_lift=0.55)),
+        chibi(Params(paw_l_pos=(14.5, 34.5), paw_l_pad=True, blink=2, mood="happy", head_dy=-1.2, head_tilt=0.55, mouth="smile", blush=True, tail_swing=0.95, tail_lift=0.60)),
+        chibi(Params(paw_l_pos=(19.0, 41.0), paw_l_pad=True, blink=0, head_dy=-0.6, head_tilt=0.25, mouth="smile", tail_swing=0.45, tail_lift=0.35)),
+        chibi(Params(paw_l_pos=(23.5, 51.0), paw_l_pad=True, head_dy=-0.2, tail_swing=0.20, tail_lift=0.15)),
         chibi(Params()),
     ]
-    # User-selected candidate B: wake, open eyes, then finish with a stretch.
+
+    # 7. wakeUp: 12f @ 6.5fps -- cozy sleep -> blink awake and twitch ear -> rise -> short stretch -> sit
     wake_up = [
-        sleepy,
-        chibi(Params(blink=1, squash=2, mood="sleepy")),
-        chibi(Params(blink=1, squash=1)),
-        chibi(Params(blink=0)),
-        transform(stand, 0.99, 1.00, dx=5),
-        transform(stand, 0.98, 1.00, dx=2),
-        transform(stand, 0.97, 1.00),
-        transform(stand, 0.94, 1.06, -4),
-        transform(stand, 0.96, 1.04, -2, dx=1),
-        transform(stand, 0.97, 1.01),
-        transform(stand, 0.98, 1.00, dx=4),
+        chibi(Params(loaf=1.0, blink=2, mood="sleepy", ear_flat=0.22)),
+        chibi(Params(loaf=1.0, blink=1, mood="sleepy", ear_flat=0.16, ear_twitch_l=0.35)),
+        chibi(Params(loaf=0.72, blink=1, mood="sleepy", ear_flat=0.08)),
+        chibi(Params(loaf=0.35, blink=0, ear_twitch_r=0.30)),
+        render_stretch(0.18, blink=0),
+        render_stretch(0.52, blink=1, mood="happy"),
+        render_stretch(0.84, blink=2, mood="happy", mouth="yawn", tail_wave=0.25),
+        render_stretch(0.92, blink=2, mood="happy", mouth="yawn", tail_wave=0.40),
+        render_stretch(0.60, blink=1, mood="happy"),
+        render_stretch(0.28, blink=0),
+        chibi(Params(blink=1, tail_swing=0.15)),
         chibi(Params()),
     ]
+
     return {
-        "stretch": ("伸懒腰", 7.0, False, stretch),
-        "groom": ("舔毛", 7.0, False, groom),
-        "scratch": ("磨爪", 8.0, False, scratch),
-        "lieDown": ("趴下", 5.0, False, lie_down),
-        "roll": ("翻肚", 6.0, False, roll),
-        "greet": ("启动迎接", 7.0, False, greet),
-        "wakeUp": ("睡醒叫醒", 7.0, False, wake_up),
+        "stretch": ("伸懒腰",   7.0, False, stretch),
+        "groom":   ("舔毛",     7.0, False, groom),
+        "scratch": ("磨爪",     8.5, False, scratch),
+        "lieDown": ("趴下",     5.5, False, lie_down),
+        "roll":    ("翻肚",     6.5, False, roll),
+        "greet":   ("启动迎接", 7.0, False, greet),
+        "wakeUp":  ("睡醒叫醒", 6.5, False, wake_up),
     }
 
 

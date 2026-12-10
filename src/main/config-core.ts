@@ -10,7 +10,15 @@ import { dirname } from 'node:path';
 
 import type { PetConfig } from '../shared/pet-config';
 
-export type { NaturalFrequency, PetConfig, PetMode, PetPersonality, PetScale, RoamSpeed } from '../shared/pet-config';
+export type {
+  NaturalFrequency,
+  PetConfig,
+  PetMode,
+  PetPersonality,
+  PetScale,
+  RoamSpeed,
+  SettingsTheme,
+} from '../shared/pet-config';
 
 export const CURRENT_CONFIG_VERSION = 1;
 /** the pet's name is shown in the bubble header; longer input is cut to this */
@@ -35,6 +43,7 @@ export const DEFAULT_CONFIG: PetConfig = {
   randomChatter: true,
   naturalEnabled: true,
   naturalFrequency: 'low',
+  settingsTheme: 'warm',
 };
 
 const CONFIG_MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
@@ -90,6 +99,9 @@ export function coerceConfig(raw: unknown): PetConfig {
   if (typeof r.naturalEnabled === 'boolean') out.naturalEnabled = r.naturalEnabled;
   if (r.naturalFrequency === 'low' || r.naturalFrequency === 'normal' || r.naturalFrequency === 'high') {
     out.naturalFrequency = r.naturalFrequency;
+  }
+  if (r.settingsTheme === 'warm' || r.settingsTheme === 'pixel') {
+    out.settingsTheme = r.settingsTheme;
   }
   return out;
 }

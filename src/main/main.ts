@@ -32,6 +32,7 @@ import {
 } from 'electron';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 
 import { ConfigStore, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
 import type { FrameInfo, PluginOption, SettingsState } from '../shared/ipc';
@@ -98,13 +99,21 @@ function resolveRuntimeLogFile(): string {
 const LOG_PROBE_BYTES = 64 * 1024;
 let logSinceProbe = LOG_PROBE_BYTES;
 
+function formatLogArg(arg: unknown): string {
+  if (arg instanceof Error) return arg.stack ?? arg.message;
+  if (typeof arg === 'string') return arg;
+  try {
+    return JSON.stringify(arg);
+  } catch {
+    return inspect(arg, { depth: 3, breakLength: Infinity });
+  }
+}
+
 const writeLog = (level: string, args: unknown[]) => {
   const file = resolveRuntimeLogFile();
   if (!file) return;
-  const line = `${new Date().toISOString()} [${level}] ${args
-    .map((a) => (a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : JSON.stringify(a)))
-    .join(' ')}\n`;
   try {
+    const line = `${new Date().toISOString()} [${level}] ${args.map(formatLogArg).join(' ')}\n`;
     // Keep the diagnostic log bounded; losing old log history is preferable to
     // filling the user's disk over long idle periods. The size is only probed
     // once a meaningful amount has been written since the last probe, instead
@@ -136,6 +145,7 @@ let bubbleWin: BrowserWindow | null = null;
 let bubbleLoaded = false;
 let bubbleHideTimer: NodeJS.Timeout | null = null;
 let bubblePending: { name: string; text: string; kind: string; period: string } | null = null;
+let lastBubblePlacement: { placement: 'above' | 'below'; tailX: number } | null = null;
 let tray: Tray | null = null;
 const TRAY_TOOLTIP = '桌宠猫咪 · 左键摸头 / 右键菜单';
 let windowOrigin = { x: 0, y: 0 };
@@ -419,6 +429,15 @@ function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     refreshPowerSaving();
     if (!activityActive) win?.webContents.send('pet:activity', false);
+    // the window exists now: start (or restart) the cursor feed for follow mode.
+    // Calling this only from applyConfig was not enough -- that runs before the
+    // window is created, so the feed never started and follow fell back to
+    // stale window-local pointer events.
+    syncCursorPolling();
+    if (SMOKE_MS > 0 && !smokeStarted) {
+      smokeStarted = true;
+      startSmokeRun();
+    }
   });
   void win.loadFile(RENDERER_HTML).catch((err) => {
     console.error('[main] failed to load renderer:', err);
@@ -473,18 +492,6 @@ function createWindow(): void {
     const isError = level === 3 || level === 'error' || level === 2 || level === 'warning';
     console[isError ? 'error' : 'log'](`[renderer] ${message} (${source}:${line})`);
   });
-
-  win.webContents.on('did-finish-load', () => {
-    // the window exists now: start (or restart) the cursor feed for follow mode.
-    // Calling this only from applyConfig was not enough -- that runs before the
-    // window is created, so the feed never started and follow fell back to
-    // stale window-local pointer events.
-    syncCursorPolling();
-    if (SMOKE_MS > 0 && !smokeStarted) {
-      smokeStarted = true;
-      startSmokeRun();
-    }
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +516,15 @@ function positionBubble(): void {
   bubbleWin.setContentBounds({ x, y: Math.max(area.y, y), ...BUBBLE_SIZE });
   const tailX = Math.max(24, Math.min(BUBBLE_SIZE.width - 24,
     Math.round(rect.x + rect.width / 2 - x)));
-  bubbleWin.webContents.send('bubble:placement', { placement, tailX });
+  if (
+    bubbleLoaded &&
+    (!lastBubblePlacement ||
+      lastBubblePlacement.placement !== placement ||
+      lastBubblePlacement.tailX !== tailX)
+  ) {
+    lastBubblePlacement = { placement, tailX };
+    bubbleWin.webContents.send('bubble:placement', lastBubblePlacement);
+  }
 }
 
 function ensureBubbleWindow(): BrowserWindow {
@@ -542,6 +557,7 @@ function ensureBubbleWindow(): BrowserWindow {
   });
   bubbleWin = created;
   bubbleLoaded = false;
+  lastBubblePlacement = null;
   created.setIgnoreMouseEvents(true);
   created.setAlwaysOnTop(store.all().alwaysOnTop, 'screen-saver');
   created.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
@@ -549,10 +565,15 @@ function ensureBubbleWindow(): BrowserWindow {
     if (bubbleWin === created) bubbleWin = null;
     bubbleLoaded = false;
     bubblePending = null;
+    lastBubblePlacement = null;
   });
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  created.webContents.on('will-navigate', (event, url) => {
+    if (url !== created.webContents.getURL()) event.preventDefault();
+  });
   created.webContents.on('did-finish-load', () => {
     bubbleLoaded = true;
+    lastBubblePlacement = null;
     if (bubblePending) created.webContents.send('bubble:show', bubblePending);
     // Re-send placement after the listener exists; showInactive() can precede
     // the first did-finish-load when the bubble window is created lazily.
@@ -600,10 +621,11 @@ function pluginsDirectory(): string {
   return IS_PACKED ? join(process.resourcesPath, 'plugins') : join(APP_DIR, 'plugins');
 }
 
-function settingsState(): SettingsState {
-  let plugins: PluginOption[] = [];
+let cachedPlugins: PluginOption[] | null = null;
+
+function scanPlugins(): PluginOption[] {
   try {
-    plugins = readdirSync(pluginsDirectory(), { withFileTypes: true })
+    cachedPlugins = readdirSync(pluginsDirectory(), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => ({
         name: entry.name,
@@ -612,7 +634,13 @@ function settingsState(): SettingsState {
       .sort((a, b) => a.name.localeCompare(b.name));
   } catch {
     // A missing plugin directory is an empty state, not a settings failure.
+    cachedPlugins = [];
   }
+  return cachedPlugins;
+}
+
+function settingsState(refreshPlugins = false): SettingsState {
+  const plugins = refreshPlugins || cachedPlugins === null ? scanPlugins() : cachedPlugins;
   const current = displays();
   return {
     config: store.all(),
@@ -628,9 +656,9 @@ function settingsState(): SettingsState {
   };
 }
 
-function sendSettingsState(): void {
+function sendSettingsState(refreshPlugins = false): void {
   if (settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.webContents.send('settings:state', settingsState());
+    settingsWin.webContents.send('settings:state', settingsState(refreshPlugins));
   }
 }
 
@@ -638,18 +666,20 @@ function openSettingsWindow(): BrowserWindow {
   if (settingsWin && !settingsWin.isDestroyed()) {
     settingsWin.show();
     settingsWin.focus();
-    sendSettingsState();
+    sendSettingsState(true);
     return settingsWin;
   }
+  const themeBg = store.all().settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef';
   const created = new BrowserWindow({
-    width: 780,
-    height: 640,
-    minWidth: 660,
-    minHeight: 500,
+    width: 880,
+    height: 660,
+    minWidth: 680,
+    minHeight: 520,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#f4f1ea',
+    backgroundColor: themeBg,
     title: 'CalicoPet 设置中心',
+    icon: trayImage(),
     webPreferences: {
       preload: join(__dirname, 'settings-preload.js'),
       contextIsolation: true,
@@ -662,12 +692,13 @@ function openSettingsWindow(): BrowserWindow {
   created.once('ready-to-show', () => created.show());
   created.on('closed', () => {
     if (settingsWin === created) settingsWin = null;
+    cachedPlugins = null;
   });
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   created.webContents.on('will-navigate', (event, url) => {
     if (url !== created.webContents.getURL()) event.preventDefault();
   });
-  created.webContents.on('did-finish-load', sendSettingsState);
+  created.webContents.on('did-finish-load', () => sendSettingsState(true));
   void created.loadFile(SETTINGS_HTML).catch((err) => {
     console.error('[settings] failed to load:', err);
   });
@@ -751,6 +782,9 @@ function applyConfig(previous: PetConfig, cfg: PetConfig, part: Partial<PetConfi
     }
   }
   if (!cfg.bubblesEnabled || cfg.paused) hideBubble();
+  if (previous.settingsTheme !== cfg.settingsTheme && settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.setBackgroundColor(cfg.settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef');
+  }
   tray?.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
   sendSettingsState();
   // Idempotent, and only relevant when mode or paused changed; keeping the call
@@ -1050,7 +1084,7 @@ function registerIpc(): void {
     const now = Date.now();
     if (now - lastRendererBootFailureAt > 60_000) rendererBootFailures = 0;
     if (rendererBootFailures >= 2) {
-      tray?.setToolTip('CalicoPet 启动失败，请查看用户目录中的 pet.log');
+      setTrayTooltip('CalicoPet 启动失败，请查看用户目录中的 pet.log');
       return;
     }
     rendererBootFailures++;
@@ -1102,7 +1136,7 @@ function registerIpc(): void {
 
   ipcMain.handle('settings:get-state', (e) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
-    return settingsState();
+    return settingsState(true);
   });
   ipcMain.handle('settings:update', (e, part: Partial<PetConfig>) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
@@ -1136,6 +1170,7 @@ function registerIpc(): void {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
     const directory = pluginsDirectory();
     mkdirSync(directory, { recursive: true });
+    sendSettingsState(true);
     return shell.openPath(directory);
   });
   ipcMain.handle('settings:open-repository', async (e) => {
@@ -1318,7 +1353,7 @@ if (!gotLock) {
       store.reset(TEST_CONFIG);
       console.log('[main] smoke run: config reset to defaults', JSON.stringify(TEST_CONFIG));
     }
-    applyAutostart(store.all().autostart);
+    if (!autostartMatches(store.all().autostart)) applyAutostart(store.all().autostart);
     registerIpc();
     createWindow();
     createTray();

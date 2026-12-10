@@ -80,6 +80,7 @@ export class IdleScheduler<Timer = unknown> {
   private wakeTimer: Timer | null = null;
   /** false while the pet is paused, hidden, locked out or suspended */
   private running = true;
+  private pausedAt: number | null = null;
   private settings: IdleSettings | null = null;
 
   constructor(
@@ -101,11 +102,14 @@ export class IdleScheduler<Timer = unknown> {
   /** The user touched the cat, or it just woke up: restart the doze clock. */
   noteInteraction(): void {
     this.lastActivity = this.host.now();
+    if (!this.running) this.pausedAt = this.lastActivity;
   }
 
   /** Wind the doze clock back, so an automated run can doze on demand. */
   ageIdle(ms: number): void {
-    this.lastActivity = this.host.now() - ms;
+    const now = this.host.now();
+    this.lastActivity = now - ms;
+    if (!this.running) this.pausedAt = now;
   }
 
   /**
@@ -125,7 +129,8 @@ export class IdleScheduler<Timer = unknown> {
    * cat is dozing, and nowhere else.
    */
   tick(): void {
-    if (!this.running || !this.sleepy() || !this.host.hasAnim('wakeUp')) {
+    const state = this.host.state();
+    if (!this.running || state.transient || state.held || !this.sleepy() || !this.host.hasAnim('wakeUp')) {
       this.dismiss(this.wakeTimer);
       this.wakeTimer = null;
       return;
@@ -165,18 +170,31 @@ export class IdleScheduler<Timer = unknown> {
   }
 
   /**
-   * Pause, hide, lock or suspend: a cat that cannot animate has no use for a
-   * blink timer, so the renderer process gets to idle completely. Resuming
-   * arms a fresh blink.
+   * Pause, hide, lock or suspend: stop every idle timer so the renderer
+   * process gets to idle completely, and exclude the stopped period from the
+   * doze clock so resuming never puts the cat to sleep on the first frame.
    */
   setRunning(running: boolean): void {
     if (running === this.running) return;
     this.running = running;
     if (!running) {
+      this.pausedAt = this.host.now();
       this.dismiss(this.blinkTimer);
       this.blinkTimer = null;
+      this.dismiss(this.wakeTimer);
+      this.wakeTimer = null;
+      this.dismiss(this.chatterTimer);
+      this.chatterTimer = null;
+      this.dismiss(this.naturalTimer);
+      this.naturalTimer = null;
     } else {
+      if (this.pausedAt !== null) {
+        this.lastActivity += Math.max(0, this.host.now() - this.pausedAt);
+        this.pausedAt = null;
+      }
       this.armBlink(BLINK_RETRY_MS + this.host.random() * 2_000);
+      this.armChatter();
+      this.armNatural(false);
     }
   }
 
@@ -190,6 +208,8 @@ export class IdleScheduler<Timer = unknown> {
 
   private armBlink(delay = this.blinkInterval()): void {
     this.dismiss(this.blinkTimer);
+    this.blinkTimer = null;
+    if (!this.running) return;
     this.blinkTimer = this.host.setTimer(() => {
       this.blinkTimer = null;
       if (!this.running) return;
@@ -219,9 +239,10 @@ export class IdleScheduler<Timer = unknown> {
     this.chatterTimer = null;
     const settings = this.settings;
     // Automated runs trigger exact lines through the test hook instead of waiting.
-    if (!settings || this.options.testMode || !settings.randomChatter || !settings.bubblesEnabled) return;
+    if (!this.running || !settings || this.options.testMode || !settings.randomChatter || !settings.bubblesEnabled) return;
     this.chatterTimer = this.host.setTimer(() => {
       this.chatterTimer = null;
+      if (!this.running) return;
       const state = this.host.state();
       if (this.canDoIdleAction(state)) this.host.chatter();
       this.armChatter();
@@ -234,13 +255,14 @@ export class IdleScheduler<Timer = unknown> {
     const settings = this.settings;
     // The random schedule is off in automated runs and when the user opts out;
     // explicit previews go through their own path and need no timer.
-    if (!settings || this.options.testMode || !settings.naturalEnabled) return;
+    if (!this.running || !settings || this.options.testMode || !settings.naturalEnabled) return;
     const timing = NATURAL_TIMING[settings.naturalFrequency];
     const delay = first
       ? timing.first + this.host.random() * timing.firstJitter
       : timing.next + this.host.random() * timing.nextJitter;
     this.naturalTimer = this.host.setTimer(() => {
       this.naturalTimer = null;
+      if (!this.running) return;
       const state = this.host.state();
       // natural actions start from the seated pose only
       if (this.canDoIdleAction(state) && state.base === 'sit') this.host.natural();

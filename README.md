@@ -1,8 +1,21 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stage-card-pixel.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/stage-card-warm.gif">
+  <img alt="CalicoPet 动态舞台预览" src="docs/assets/stage-card-warm.gif" width="224" align="right">
+</picture>
+
 # CalicoPet · 三花猫桌宠
 
 一只安静的像素风三花猫，住在 Windows 桌面上。Electron + TypeScript 实现，支持待机、自由漫游、鼠标跟随、摸头、双击和拖拽抛掷。
 
-当前版本：**0.4.2**，在不新增功能的前提下完成动画与移动协调、键盘焦点策略、主进程稳定性优化，并把便携版与安装包各缩小约 7%。完整安装包与便携版已构建并完成本机发布验收，更新明细见 `changelog/v0.4.2.md`。
+当前版本：**v1.0**（包内 SemVer `1.0.0`），带来三项主线升级：
+- **全套 14 组 / 126 帧像素动画重制**：纯矢量掩码姿态引擎重构，保留 76×68 原生像素与 22 色三花猫调色板，动作更连贯自然。
+- **设置中心双风格全面重构**：新增 **暖系现代**（默认）与 **像素手账** 一键切换、侧边栏活体像素猫舞台、实时台词气泡预览与 7 动作像素图鉴。
+- **运行时与高 DPI 精修**：空闲调度停用零计时器且恢复不秒睡、动态追踪混合 DPI 缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切。
+
+完整安装包与便携版已构建并完成本机全量验收，更新明细见 `changelog/v1.0.md`。
+
+<br clear="right" />
 
 ## 下载与运行
 
@@ -10,12 +23,12 @@
 
 | 形式 | 文件 | 适合场景 |
 | --- | --- | --- |
-| 便携版 | `dist/portable/CalicoPet-portable-0.4.2.exe` | 免安装，双击即用 |
-| 完整安装包 | `dist/installer/CalicoPet-setup-0.4.2.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
+| 便携版 | `dist/portable/CalicoPet-portable-1.0.0.exe` | 免安装，双击即用 |
+| 完整安装包 | `dist/installer/CalicoPet-setup-1.0.0.exe` | 当前用户安装、开始菜单和桌面快捷方式 |
 
 安装包默认不需要管理员权限。两种形式共用同一套功能；便携版不会在 exe 旁写配置，配置仍保存在当前用户目录中。
 
-GitHub 下载：[CalicoPet v0.4.2 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v0.4.2)。校验文件位于 `dist/release-v042/SHA256SUMS.txt`，并随 Release 上传。`dist/portable/` 与 `dist/installer/` 里旧版本的文件保留不变。
+GitHub 下载：[CalicoPet v1.0 Release](https://github.com/CiQian233/desktop-pet/releases/tag/v1.0)。校验文件位于 `dist/release-v1.0/SHA256SUMS.txt`，并随 Release 上传。`dist/portable/` 与 `dist/installer/` 里旧版本的文件保留不变。
 
 当前发布物为**未签名**（NotSigned），Windows 可能显示 SmartScreen“未知发布者”；可使用 SHA-256 核对下载完整性。
 
@@ -30,17 +43,17 @@ GitHub 下载：[CalicoPet v0.4.2 Release](https://github.com/CiQian233/desktop-
 | 托盘左键 | 显示隐藏的桌宠；已显示时摸头 |
 | 托盘右键 | 打开同一快捷菜单 |
 
-设置中心包含七个分页：
+设置中心包含七个分页，侧边栏自带整数 `2×` 活体像素猫舞台（点击可摸头互动，切换分页和模式时自动联动姿态），右上角支持在 **暖系现代**（默认）与 **像素手账** 两种界面风格间即时切换：
 
-- 行为：待机 / 漫游 / 跟随、三档速度、暂停、开机自启、猫咪名字和性格；随机自然动作开关、三档频率与七动作手动预览。
-- 声音：说明当前声音能力；v0.4.0 不播放音效，不展示无效开关。
+- 行为与互动：待机 / 漫游 / 跟随、三档速度、暂停、开机自启、猫咪名字与性格（带实时对话气泡预览）；随机自然动作开关、三档频率与 7 动作原生像素缩略图鉴。
+- 声音：说明当前静默陪伴现状；当前版本不播放音效，不展示无效开关。
 - 免打扰：隐藏桌宠、气泡总开关和独立随机闲聊开关。
 - 性能：电池供电时降低更新频率。
 - 插件：查看并打开本地目录，不执行目录代码。
-- 外观：2× / 3× / 4× / 6× 倍率、显示器与窗口置顶。
+- 外观与风格：界面风格（暖系现代 / 像素手账）、2× / 3× / 4× / 6× 倍率、显示器与窗口置顶。
 - 关于：版本与项目地址。
 
-气泡支持时段台词、性格措辞、启动迎接和默认约 3–5 分钟的低频闲聊；尾部会随上下位置和左右边缘调整，时段标签显示具体时间。七种动作经 A/B/C 动态预览由用户选定，随机小动作不会抢占拖拽姿态。设置中心可关闭随机动作、选择较低 / 标准 / 较高频率，并手动预览全部七款动作；保存与开机自启均展示真实执行结果。
+气泡支持时段台词、性格措辞、启动迎接和默认约 3–5 分钟的低频闲聊；尾部会随上下位置和左右边缘调整（贴顶切到下方时同步翻转留白防止尾巴裁切），时段标签显示具体时间。全部 **14 组 / 126 帧** 动画已由纯矢量掩码姿态引擎重制，随机小动作不会抢占拖拽姿态；设置中心可关闭随机动作、选择较低 / 标准 / 较高频率，并在像素图鉴中悬停预览或点击触发桌面表演；保存与开机自启均展示真实执行结果。
 
 暂停会冻结动作和移动，但仍可打开菜单。隐藏、锁屏和系统休眠使用独立运行时状态，不会改写保存的暂停设置。
 
@@ -62,7 +75,8 @@ Windows 上通过原生窗口形状让透明区域向后方窗口穿透；猫身
 - 隐藏时停止跟随模式的全局鼠标轮询。
 - 电池供电且开启省电时，运动更新目标从 60Hz 降为 30Hz。
 - 渲染进程异常退出时，一分钟内最多自动恢复两次。
-- 暂停、隐藏、锁屏和休眠期间不再保留眨眼计时器，渲染进程可以完全空闲。
+- 暂停、隐藏、锁屏和休眠期间清理全部四个空闲计时器，恢复时按停用时长平移空闲计时，避免久停后恢复瞬间变睡姿，渲染进程可以完全空闲。
+- 渲染循环动态追踪 `devicePixelRatio` 变化并重算画布尺寸，按帧缓存像素遮罩并并发加载全部 14 组动画图集。
 - 主进程未捕获异常会写入 `pet.log` 并更新托盘提示，然后继续运行；一分钟内达到 6 次才退出。
 - 焦点在猫身上时按 Alt+F4 或其他意外关闭不会退出程序，退出请使用托盘或右键菜单。
 - 摸头、双击和拖拽不会把键盘焦点从你正在使用的窗口夺走：猫的窗口平时不可激活。只有右键菜单打开期间它才临时激活；菜单关闭后，等你点击别处或切换窗口，它就恢复为不可激活。
@@ -88,8 +102,8 @@ npm run check          # 源码文本与敏感路径检查
 npm run test:unit      # 配置、控制器、动画器、台词与空闲调度单元测试（先构建）
 npm run test:unit:only # 只跑单元测试，供已构建的 CI 使用
 npm run audit:deps     # 官方 registry 依赖安全审计
-npm run audit:assets   # 全部 103 帧边界、调色板、轮廓、引用与过渡阈值
-npm run audit:transitions # 原 83 张选定关键帧原生/六倍源图哈希保留检查
+npm run audit:assets   # 全部 126 帧边界、调色板、轮廓、引用与过渡阈值
+npm run audit:transitions # 全部 126 帧原生/六倍源图哈希保留检查
 npm run smoke          # 启动、自检、退出
 npm run verify         # 完整行为矩阵
 npm run watch          # 主进程与渲染进程 TypeScript 并发 watch
@@ -102,7 +116,7 @@ npm run pack:all       # 便携版 + NSIS 安装包
 
 当前开发链为 Electron 45.4.1、electron-builder 26.18.0、TypeScript 5.9.3；构建链固定使用 `cross-spawn 7.1.2` 与 `tar 8.1.2`。
 
-依赖审计现状（2026-12-05，官方 registry）：v0.4.1 发布时为 0 条公告；此后官方新增 **12 条**针对打包工具链的公告（低危 4、中危 8，无 high / critical），涉及 electron-builder 及其依赖 `glob`、`minimatch`、`rimraf`、`temp`、`@electron/asar`。这些包全部是 `devDependencies`，只在打包机上运行，不进入应用产物（应用运行时没有第三方依赖）。`npm run audit:deps` 的 high 门禁仍然通过；v0.4.2 未调整依赖，修复（`npm audit fix` 或升级 electron-builder）与随之的重新打包验收建议作为独立步骤进行。
+依赖审计现状（2026-12-10，官方 registry）：v0.4.1 发布时为 0 条公告；当前官方对打包工具链报 **11 条**公告（均为低/中危，无 high / critical），涉及 electron-builder 及其依赖 `devDependencies`，只在打包机上运行，不进入应用产物（应用运行时没有第三方依赖）。`npm run audit:deps` 的 high 门禁通过；v1.0 未调整依赖，修复（`npm audit fix` 或升级 electron-builder）与随之的重新打包验收建议作为独立步骤进行。
 
 ## 项目结构
 
@@ -111,21 +125,21 @@ src/main/                 主进程、托盘、配置及各窗口 preload 安全
 src/main/test-probe.ts    仅在自动化运行时按需加载的行为探针
 src/shared/               主进程与渲染层共享的配置类型与 IPC 契约
 src/renderer/             渲染、动画、行为、输入与像素遮罩
-src/settings/             独立设置中心
+src/settings/             七分页双风格独立设置中心（暖系现代 / 像素手账）
 src/bubble/               独立穿透气泡窗口
-art/sprites/chibi-hd/     14 组、103 帧原生动画及来源图（含 20 张新增过渡帧）
+art/sprites/chibi-hd/     14 组、126 帧原生动画及来源图
 assets/                   应用页面和托盘图标
 scripts/                  构建、测试、打包与发布辅助脚本
 .github/workflows/        Windows CI 与 Release 流程
-docs/                     项目日志、审查记录和签名说明
-changelog/                当前及后续版本更新日志，命名为 vX.Y.Z.md
+docs/                     项目日志、README 动态舞台素材、审查记录和签名说明
+changelog/                当前及后续版本更新日志（如 v1.0.md、v0.4.2.md）
 ```
 
 应用使用 `contextIsolation`、关闭 `nodeIntegration`，渲染进程通过最小 IPC 桥访问能力。用户原始照片不参与打包。
 
 ## 验证与边界
 
-v0.4.2 已通过单元测试 **25/25**、开发版及便携发布内容 **36/36** 行为矩阵、103 帧素材与过渡保留审计、Windows 原生命中（含“平时不可激活”与 WM_CLOSE 存活断言）、便携启动与临时目录清理，以及安装版隔离安装/启动/卸载验收；依赖审计 high 门禁通过（现存 12 条低危/中危公告全部位于打包工具链，见上文）。详见 `changelog/v0.4.2.md` 和 `dist/release-v042/verification-summary.json`。
+v1.0（`1.0.0`）已通过源码文本守卫与负例自检（77 个文件干净）、单元测试 **28/28**、开发版及便携版行为矩阵 **36/36**、14 组 / 126 帧素材审计与 126/126 过渡保留审计、朝向对称度审计、Windows 原生命中（含“平时不可激活”与 WM_CLOSE 存活断言）、便携启动与临时目录清理，以及安装版隔离安装/启动/卸载验收；双产物 `app.asar` 逐字节一致，依赖审计 high 门禁通过（现存 11 条低/中危公告全部位于打包工具链，见上文）。详见 `changelog/v1.0.md` 和 `dist/release-v1.0/SHA256SUMS.txt`。
 
 本机自动环境只有一块物理显示器，真实双屏热插拔、混合 DPI，以及真实拔电、锁屏和休眠仍需硬件人工验收；相关自动测试覆盖坐标策略和受控状态切换。自动更新尚未实现。
 

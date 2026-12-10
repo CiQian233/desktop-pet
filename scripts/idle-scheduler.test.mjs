@@ -198,15 +198,52 @@ test('a settings change re-arms only the schedules it affects', () => {
   assert.equal(h.scheduler.chatterScheduled, true);
 });
 
-test('a paused or hidden pet keeps no blink timer and resumes with a fresh one', () => {
+test('a paused or hidden pet keeps no timers, stays awake on resume, and re-arms', () => {
   const h = harness();
   h.scheduler.setRunning(false);
-  assert.equal(h.timers.size, 2, 'only the two minute-scale timers remain');
+  assert.equal(h.timers.size, 0, 'paused/hidden pet leaves zero timers armed');
+  assert.equal(h.scheduler.chatterScheduled, false);
+  assert.equal(h.scheduler.naturalScheduled, false);
   h.advance(600_000);
-  assert.equal(h.calls.blink, 0);
+  assert.equal(h.calls.blink + h.calls.chatter + h.calls.natural + h.calls.wake, 0);
+
+  // Settings edited while paused must not arm background timers early.
+  h.scheduler.applySettings({ bubblesEnabled: true, randomChatter: true, naturalEnabled: true, naturalFrequency: 'high' });
+  assert.equal(h.timers.size, 0, 'changing settings while stopped does not arm timers');
+
   h.scheduler.setRunning(true);
+  assert.equal(h.scheduler.sleepy(), false, 'time spent hidden or paused must not make the cat doze immediately on resume');
+  assert.equal(h.timers.size, 3, 'blink, chatter and natural timers are re-armed on resume');
+  assert.equal(h.scheduler.chatterScheduled, true);
+  assert.equal(h.scheduler.naturalScheduled, true);
+
   h.advance(2999);                    // 2-4 s after resuming: 3 s here
   assert.equal(h.calls.blink, 0);
   h.advance(1);
   assert.equal(h.calls.blink, 1);
+});
+
+test('a pending wake timer is cleared immediately when paused or hidden', () => {
+  const h = harness();
+  h.state.base = 'sleep';
+  const frame = () => h.scheduler.tick();
+  h.advance(26_500, frame);
+  assert.equal(h.timers.size, 4, 'wake timer is armed alongside the three idle timers');
+  h.scheduler.setRunning(false);
+  assert.equal(h.timers.size, 0, 'stopping clears the wake timer immediately without waiting for another loop tick');
+  h.advance(60_000);
+  assert.equal(h.calls.wake, 0);
+});
+
+test('wake timer does not arm while a transient natural action is still playing', () => {
+  const h = harness();
+  const frame = () => h.scheduler.tick();
+  h.advance(25_500, frame);
+  h.state.transient = true;
+  h.advance(2_000, frame);
+  assert.equal(h.timers.size, 3, 'no wake timer while a transient animation is active');
+  h.state.transient = false;
+  h.state.base = 'sleep';
+  h.advance(16, frame);
+  assert.equal(h.timers.size, 4, 'wake timer arms once the cat is actually asleep');
 });

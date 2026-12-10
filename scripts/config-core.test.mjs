@@ -33,6 +33,7 @@ test('legacy config is migrated and invalid values are rejected', () => {
     randomChatter: false,
     naturalEnabled: false,
     naturalFrequency: 'high',
+    settingsTheme: 'pixel',
     autostart: 'yes',
     x: Number.POSITIVE_INFINITY,
   });
@@ -49,6 +50,9 @@ test('legacy config is migrated and invalid values are rejected', () => {
   assert.equal(out.randomChatter, false);
   assert.equal(out.naturalEnabled, false);
   assert.equal(out.naturalFrequency, 'high');
+  assert.equal(out.settingsTheme, 'pixel');
+  assert.equal(DEFAULT_CONFIG.settingsTheme, 'warm');
+  assert.equal(coerceConfig({ settingsTheme: 'neon' }).settingsTheme, 'warm');
   assert.equal(coerceConfig({ naturalFrequency: 'extreme' }).naturalFrequency, DEFAULT_CONFIG.naturalFrequency);
   assert.equal(coerceConfig({ naturalEnabled: 'no' }).naturalEnabled, DEFAULT_CONFIG.naturalEnabled);
   assert.equal(coerceConfig({ petName: '   ' }).petName, DEFAULT_CONFIG.petName);
@@ -65,6 +69,7 @@ test('legacy configs migrate and future schemas are rejected', () => {
   assert.equal(migrated.scale, 4);
   assert.equal(migrated.mode, 'roam');
   assert.equal(migrated.facing, -1);
+  assert.equal(migrated.settingsTheme, 'warm');
   assert.throws(() => migrateConfig({ configVersion: 2 }), /Unsupported config version/);
 });
 

@@ -9,7 +9,7 @@ import {
   type PetConfig,
 } from './config-core';
 
-export type { PetConfig, PetMode, PetScale, RoamSpeed, PetPersonality, NaturalFrequency } from './config-core';
+export type { PetConfig, PetMode, PetScale, RoamSpeed, PetPersonality, NaturalFrequency, SettingsTheme } from './config-core';
 export { PET_NAME_MAX_LENGTH } from './config-core';
 
 function configPath(): string {

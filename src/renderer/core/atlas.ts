@@ -29,9 +29,14 @@ export class SpriteAtlas {
     atlas.height = meta.native[1];
 
     const base = metaUrl.replace(/[^/]*$/, '');
-    for (const [key, anim] of Object.entries(meta.anims)) {
-      const frames = await Promise.all(anim.frames.map((rel) => loadFrame(base + rel)));
-      atlas.anims.set(key, { ...anim, frames });
+    const loaded = await Promise.all(
+      Object.entries(meta.anims).map(async ([key, anim]) => {
+        const frames = await Promise.all(anim.frames.map((rel) => loadFrame(base + rel)));
+        return [key, { ...anim, frames }] as const;
+      }),
+    );
+    for (const [key, anim] of loaded) {
+      atlas.anims.set(key, anim);
     }
     return atlas;
   }

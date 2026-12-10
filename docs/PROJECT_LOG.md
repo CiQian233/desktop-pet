@@ -927,6 +927,36 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 
 **走过的弯路**（避免重复）：① 以为“弹菜单前临时 `setFocusable(true)`”就够，实测菜单关不掉，必须显式 `focus()`；② 菜单关闭后立即 `setFocusable(false)` 看似更干净，实测会把前台推给任意窗口；③ 真实输入脚本里用“最近输入距今的毫秒数”判断有没有人在用电脑是错的——脚本自己注入的点击同样会刷新这个时间，必须比较“最近一次输入的时间戳”是否等于自己注入的那一次；④ 原生命中测试此前取“进程的第一个可见窗口”，会取到启动时冒出的气泡窗口，改为按猫窗口的宽高比挑选；⑤ 用 shell 内联脚本给 `.ps1` 打补丁时反斜杠会被吃掉，补丁脚本应落在仓库之外的独立 `.js` 文件里。
 
+### 4ab. v1.0（1.0.0）：质量精修、全量 14 组动画重制、双风格设置中心与双产物打包（会话 25，2026-12-10，待上传 GitHub）
+
+用户先要求完整理解项目并梳理优化点，随后依次指示：先做质量精修（个人文档如 `面试背诵版_三问精简_v0.3.1.md` 加入本地 `.git/info/exclude` 保持未跟踪）；全量重构 14 组像素动画并先出对比预览验收通过后正式合入；截取并重构设置中心，采纳**暖系现代**（默认）与**像素手账**双风格；最后确定该版以 **v1.0**（包内 SemVer `1.0.0`）打包，产物分别落盘至 `dist/portable/` 与 `dist/installer/`，更新日志写入 `changelog/v1.0.md` 以便稍后上传 GitHub，并清理本轮产生的过程缓存产物（历史产物不动）。
+
+本轮按 TDD / 增量切片完成八组改动，版本号最终升至 `1.0.0`（依赖未动）：
+
+1. **空闲调度彻底休眠与恢复不秒睡**（`src/renderer/core/idle-scheduler.ts`、`scripts/idle-scheduler.test.mjs`）：`setRunning(false)` 清理全部四个计时器（眨眼、睡醒、闲聊、随机自然动作）并记录暂停起点，暂停期间修改配置不再提前挂起计时器；`setRunning(true)` 按停用时长平移 `lastActivity`，避免隐藏/锁屏/暂停超过 26 秒后恢复瞬间变睡姿；瞬态动作播放期间不提前挂起 `wakeTimer`。
+2. **跨屏 DPI 同步、高 DPI 手势阈值、遮罩缓存与图集并发加载**（`src/renderer/renderer.ts`、`src/renderer/core/atlas.ts`、`src/renderer/core/controller.ts`、`src/renderer/core/types.ts`、`scripts/controller.test.mjs`）：追踪 `lastDpr` 并在 `loop()` / `applyFrame()` 发现 `devicePixelRatio` 变化时立即重跑 `layoutCanvas()`，避免混合 DPI 拖屏或改缩放时画布裁切或偏移；去掉拖拽/双击 DIP 阈值里重复乘以 `devicePixelRatio`；为 `(frame.src, facing, scale)` 缓存 `Uint8Array` 遮罩并同尺寸复用 `maskCanvas`（`clearRect` 代替重分配）+ 首像素命中提前跳出，循环动画不再重复回读 `getImageData`；图集 14 组动画改为全量并发 `Promise.all` 加载；修正 `wander()` 斜向移动时的 `vx`/`vy` 归一化分速度。
+3. **下方气泡尾巴防裁切与位置 IPC 去重**（`src/bubble/bubble.ts`、`src/bubble/bubble.css`、`src/main/main.ts`、`src/main/test-probe.ts`）：气泡贴顶切到下方时同步给 `body` 加 `.below` 并翻转上下 padding（`17px 10px 7px`），实测 `tailTop` 从 `-5.06px`（被视口顶部裁切）修复为 `+4.94px`；`positionBubble()` 仅在 `placement` 或 `tailX` 变化时下发 `bubble:placement`，消除移动期间的冗余每帧 IPC。
+4. **主进程日志安全、自启按需同步与窗口一致性**（`src/main/main.ts`）：`writeLog()` 将格式化移入 `try` 并对不可序列化对象回退 `util.inspect`；启动时先以 `autostartMatches()` 比对不一致再写系统启动项；为设置窗传入应用图标；为气泡窗补齐 `will-navigate` 拦截；`pet:reportError` 统一改用 `setTrayTooltip()`；合并重复的 `did-finish-load` 监听器；设置页打开期间缓存插件目录扫描，仅在打开设置、`settings:get-state` 与打开目录时刷新。
+5. **设置中心语义、错误反馈与断屏回退**（`src/settings/index.html`、`src/settings/settings.css`、`src/settings/settings.ts`、`src/main/settings-probe.ts`）：将自然动作两项改为 `<label class="field">` 统一点击语义；Tab 补齐 `role="tablist"`/`role="tab"`/`aria-selected`；底部状态栏错误态增加 `.is-error` 高亮并清理 Electron IPC 错误前缀；保存的固定显示器断开时展示“已断开的显示器（当前回退主屏）”占位项，避免下拉框空白。
+6. **构建与监听脚本修复**（`scripts/fix-esm-imports.mjs`、`scripts/watch-types.mjs`）：`fix-esm-imports.mjs` 扫描整个 `dist/renderer`（覆盖 `renderer`、`settings`、`bubble`）并导出函数供 `watch-types.mjs` 在每次渲染器增量编译完成后自动补全 `.js` 扩展名。
+
+7. **14 组像素动画全量重制与验收落地**（`tools/chibi_hd.py`、`tools/natural_frames.py`、`tools/export_chibi_hd.py`、`art/sprites/chibi-hd/**`、`tools/baselines/transition-before-hashes.json`）：针对原有动作中 `PIL.rotate`/`scaled` 栅格变形、闭眼纯黑圆块与走路步态不对称等问题，重构为纯矢量掩码姿态引擎（新增 `render_stretch` 与 `render_belly_roll`，`Params` 完整兼容旧字段）。全部 **14 组 / 126 帧** 保持 `76×68` 原生栅格、22 色三花猫调色板与单层四连通外描边，先后生成新旧并排动态对比预览供用户验收通过后正式合入，并同步更新过渡保留基线（126/126）与预览资源。
+8. **设置中心双风格全面重构与截断 Bug 修复**（`src/shared/pet-config.d.ts`、`src/main/config-core.ts`、`src/main/main.ts`、`src/settings/**`、`src/main/settings-probe.ts`、`scripts/config-core.test.mjs`）：截图排查暴露原有 `780×640` 设置窗因 `.content` 缺少 `min-height: 0` 导致「行为」页底部自然动作卡与状态栏被裁切且无法滚动（`innerHeight=575`、`contentH=999`、`canScroll=false`）。全面重构设置中心 7 个分页：新增持久化配置项 `settingsTheme`（默认 `'warm'` 对应 **暖系现代**，可选 `'pixel'` 对应 **像素手账**），顶部快捷切换与「外观与风格」可视化双卡切换即时生效并同步窗口底色；侧边栏新增整数 `2×` 活体像素猫舞台（点击摸头、切页与模式联动姿态）；「名字与性格」直连真实 `chooseDialogue()` 渲染实时气泡预览；「自然动作图鉴」展示 7 张原生 `1×`（`76×68`）像素缩略图卡片（悬停播动画、点击触发桌面预览）；枚举选项升级为一键分段按钮与无障碍开关；窗口默认尺寸升至 `880×660` 且全分页零溢出、窄窗自动单列滚动。`settings-probe.ts` 新增默认主题、双主题切换持久化与防裁切布局断言。
+
+**验证与打包结果**：
+- 源码文本守卫与负例自检：通过（77 个文件干净）；
+- 单元测试：**28/28**（含 `settingsTheme` 默认/迁移/非法值回退、空闲调度停用零计时器与控制器斜向速度断言）；
+- 官方依赖审计（high 门禁）：通过（0 high/critical，11 条低/中危均在打包链 devDependencies）；
+- 126 帧素材审计（0 失败，最大帧间重心跳变 ≤ 2.74px）、126/126 过渡保留审计与朝向对称度审计（5 抽检帧均 `judgeable: True`）：全部通过；
+- 开发版启动冒烟（14 组 / 126 帧）、Windows 原生命中与完整行为矩阵 **36/36**：全部通过；
+- **v1.0（1.0.0）本地发布物**（均 `NotSigned`，所有旧版本文件保留未动）：
+  - `dist/portable/CalicoPet-portable-1.0.0.exe`（102,702,582 bytes，SHA-256 `ba476d2ad42182e57543accd9da547b68a495920bc8353305cd71ae743daf208`）
+  - `dist/installer/CalicoPet-setup-1.0.0.exe`（112,932,509 bytes，SHA-256 `d92e043fad17893c48cf05f61662b6523804fcaefd7746b3bfe73ffe77690e66`）
+  - `dist/installer/CalicoPet-setup-1.0.0.exe.blockmap`（119,291 bytes，SHA-256 `d60ea9cf471ba94d4a168c405eba3c2a9d3a08d509adad019792b87e4b576227`）
+  - 校验汇总：`dist/release-v1.0/SHA256SUMS.txt`；更新日志：`changelog/v1.0.md`。
+- **成品验收**：便携版真机冒烟通过且 `%TEMP%\CalicoPet` 清理无残留，便携版完整行为矩阵 **36/36** 全通过；安装包在独立目录静默安装、6 秒冒烟启动与静默卸载全部通过且安装目录已清理；双产物 `app.asar` 逐字节一致（`130a9f0b1bf6165a05d308623c5d67faddb52bd2ed44a2f3fb97bbc05b107d06`），仅保留 `en-US.pak` 与 `zh-CN.pak`。
+- **清理与边界**：已删除本轮过程缓存（`preview/anim-redesign-v043/`、`dist/v1-verify-tmp/` 及 `dist/smoke/` 下今日新建的运行日志与临时 `userdata-*` 目录），历史缓存、旧版本发布物与工作区原有 63 个 `preview/frames/{chibi,real,retro}` 删除均保持不动；新增 `docs/assets/stage-card-warm.gif` 与 `docs/assets/stage-card-pixel.gif`（2× Retina 无裁切循环动图，不进入 `app.asar`）并按 GitHub `<picture>` 明暗适配嵌入 `README.md` 顶部，同时将 `README.md` 与 `PLAN.md` 同步更新至 v1.0。
+
 ---
 
 ## 5. 变更时间线
@@ -996,6 +1026,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 | 2026-11-21 | 23 | **v0.4.0 双产物构建验收与发布**：日志统一迁移 `changelog/vX.Y.Z.md`；清理自引用并适配 builder26；便携内容矩阵34/34，便携启动/临时目录、安装/启动/卸载及快捷方式清理通过；生成SHA-256并上传GitHub Release | `changelog/**`, `scripts/pack.ps1`, `dist/release-v040/**`, `dist/portable/CalicoPet-portable-0.4.0.exe`, `dist/installer/CalicoPet-setup-0.4.0.exe`（详见 §4z） |
 | 2026-12-04 | — | **v0.4.1 发布**（补记；本日志此前未记录，内容以 `changelog/v0.4.1.md` 为准）：构建链依赖安全、运动边界与 IPC 权限、主进程与测试探针拆分、日志恢复、配置迁移、测试门禁；提交与 tag `0abea45` | `changelog/v0.4.1.md`, `src/main/test-probe.ts`, `dist/release-v041/**` |
 | 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已发布 GitHub：提交与 tag `47295ea`，`main` 的 CI 首次全绿，Release 4 个附件）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
+| 2026-12-10 | 25 | **v1.0（1.0.0）全面升级、README 双风格动态卡片与双产物打包验收**：质量精修（空闲调度停用清零与时钟平移、动态 DPR 画布同步、去高 DPI 阈值重复缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切与 IPC 去重、主进程日志安全与自启按需写入）；重构矢量掩码姿态引擎落地全套 **14 组 / 126 帧** 新版动作（基线 126/126）；修复设置窗截断无法滚动 Bug 并全面重构 7 分页，新增双风格持久化切换（默认 **暖系现代** / 可选 **像素手账**）、活体像素猫舞台、实时气泡预览与 7 动作像素图鉴；为 `README.md` 新增 1:1 复刻侧栏舞台卡片的明暗自适应循环 GIF（暖系现代 / 像素手账）并同步更新 `README.md`、`PLAN.md` 与 `changelog/v1.0.md`；单测 **28/28**、开发版及便携版矩阵均 **36/36**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致 | `changelog/v1.0.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/**`, `tools/chibi_hd.py`, `tools/natural_frames.py`, `tools/export_chibi_hd.py`, `art/sprites/chibi-hd/**`, `tools/baselines/transition-before-hashes.json`, `scripts/*.mjs`, `scripts/*.test.mjs`, `package.json`, `dist/portable/CalicoPet-portable-1.0.0.exe`, `dist/installer/CalicoPet-setup-1.0.0.exe`, `dist/release-v1.0/SHA256SUMS.txt`（详见 §4ab） |
 
 > **会话归属存疑**：会话 5 与 6 的精确切分无从考证（会话原文不可读，见 §4l），
 > 上表按内容归并；时间线与结论本身均来自 §4g–§4k 与代码实测。
@@ -1007,7 +1038,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 1. **先读本文件**，再看 `PLAN.md`（计划与架构）与 `README.md`（怎么跑、怎么改）。
 2. 修改形象 → 改 `tools/chibi_hd.py` 的 `Params` 或几何参数，然后跑：
    ```powershell
-   python tools/export_chibi_hd.py      # 重新导出 103 帧 + meta.json
+   python tools/export_chibi_hd.py      # 重新导出 126 帧 + meta.json
    npm run build                        # 同步进 dist（`npm start` 会自动跑）
    ```
    `art/sprites/chibi-hd/meta.json` 是动画的单一来源；`scripts/sync-assets.mjs`

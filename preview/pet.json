@@ -9,19 +9,21 @@
   "anims": {
     "sit": {
       "label": "坐着待机",
-      "fps": 2.2,
+      "fps": 2.6,
       "loop": true,
-      "count": 4,
+      "count": 6,
       "frames": [
         "frames/sit_0.png",
         "frames/sit_1.png",
         "frames/sit_2.png",
-        "frames/sit_3.png"
+        "frames/sit_3.png",
+        "frames/sit_4.png",
+        "frames/sit_5.png"
       ]
     },
     "blink": {
       "label": "眨眼",
-      "fps": 8.0,
+      "fps": 9.0,
       "loop": true,
       "count": 6,
       "frames": [
@@ -35,46 +37,52 @@
     },
     "walk": {
       "label": "走路",
-      "fps": 7.0,
+      "fps": 9.0,
       "loop": true,
-      "count": 6,
+      "count": 8,
       "frames": [
         "frames/walk_0.png",
         "frames/walk_1.png",
         "frames/walk_2.png",
         "frames/walk_3.png",
         "frames/walk_4.png",
-        "frames/walk_5.png"
+        "frames/walk_5.png",
+        "frames/walk_6.png",
+        "frames/walk_7.png"
       ]
     },
     "sleep": {
       "label": "打盹",
-      "fps": 1.4,
+      "fps": 1.8,
       "loop": true,
-      "count": 4,
+      "count": 6,
       "frames": [
         "frames/sleep_0.png",
         "frames/sleep_1.png",
         "frames/sleep_2.png",
-        "frames/sleep_3.png"
+        "frames/sleep_3.png",
+        "frames/sleep_4.png",
+        "frames/sleep_5.png"
       ]
     },
     "pat": {
       "label": "被摸头",
-      "fps": 3.2,
+      "fps": 5.5,
       "loop": false,
-      "count": 5,
+      "count": 7,
       "frames": [
         "frames/pat_0.png",
         "frames/pat_1.png",
         "frames/pat_2.png",
         "frames/pat_3.png",
-        "frames/pat_4.png"
+        "frames/pat_4.png",
+        "frames/pat_5.png",
+        "frames/pat_6.png"
       ]
     },
     "carry": {
       "label": "被拎起后颈",
-      "fps": 3.4,
+      "fps": 3.8,
       "loop": true,
       "count": 6,
       "frames": [
@@ -88,12 +96,16 @@
     },
     "angry": {
       "label": "生气",
-      "fps": 3.0,
-      "loop": true,
-      "count": 2,
+      "fps": 6.0,
+      "loop": false,
+      "count": 6,
       "frames": [
         "frames/angry_0.png",
-        "frames/angry_1.png"
+        "frames/angry_1.png",
+        "frames/angry_2.png",
+        "frames/angry_3.png",
+        "frames/angry_4.png",
+        "frames/angry_5.png"
       ]
     },
     "stretch": {
@@ -120,7 +132,7 @@
       "label": "舔毛",
       "fps": 7.0,
       "loop": false,
-      "count": 11,
+      "count": 12,
       "frames": [
         "frames/groom_0.png",
         "frames/groom_1.png",
@@ -132,28 +144,33 @@
         "frames/groom_7.png",
         "frames/groom_8.png",
         "frames/groom_9.png",
-        "frames/groom_10.png"
+        "frames/groom_10.png",
+        "frames/groom_11.png"
       ]
     },
     "scratch": {
       "label": "磨爪",
-      "fps": 8.0,
+      "fps": 8.5,
       "loop": false,
-      "count": 6,
+      "count": 10,
       "frames": [
         "frames/scratch_0.png",
         "frames/scratch_1.png",
         "frames/scratch_2.png",
         "frames/scratch_3.png",
         "frames/scratch_4.png",
-        "frames/scratch_5.png"
+        "frames/scratch_5.png",
+        "frames/scratch_6.png",
+        "frames/scratch_7.png",
+        "frames/scratch_8.png",
+        "frames/scratch_9.png"
       ]
     },
     "lieDown": {
       "label": "趴下",
-      "fps": 5.0,
+      "fps": 5.5,
       "loop": false,
-      "count": 7,
+      "count": 10,
       "frames": [
         "frames/lieDown_0.png",
         "frames/lieDown_1.png",
@@ -161,12 +178,15 @@
         "frames/lieDown_3.png",
         "frames/lieDown_4.png",
         "frames/lieDown_5.png",
-        "frames/lieDown_6.png"
+        "frames/lieDown_6.png",
+        "frames/lieDown_7.png",
+        "frames/lieDown_8.png",
+        "frames/lieDown_9.png"
       ]
     },
     "roll": {
       "label": "翻肚",
-      "fps": 6.0,
+      "fps": 6.5,
       "loop": false,
       "count": 16,
       "frames": [
@@ -192,19 +212,22 @@
       "label": "启动迎接",
       "fps": 7.0,
       "loop": false,
-      "count": 6,
+      "count": 9,
       "frames": [
         "frames/greet_0.png",
         "frames/greet_1.png",
         "frames/greet_2.png",
         "frames/greet_3.png",
         "frames/greet_4.png",
-        "frames/greet_5.png"
+        "frames/greet_5.png",
+        "frames/greet_6.png",
+        "frames/greet_7.png",
+        "frames/greet_8.png"
       ]
     },
     "wakeUp": {
       "label": "睡醒叫醒",
-      "fps": 7.0,
+      "fps": 6.5,
       "loop": false,
       "count": 12,
       "frames": [

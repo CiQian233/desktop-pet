@@ -7,6 +7,7 @@ export type {
   PetPersonality,
   PetScale,
   RoamSpeed,
+  SettingsTheme,
 } from '../shared/pet-config';
 
 export type { FrameInfo, Rect } from '../shared/ipc';

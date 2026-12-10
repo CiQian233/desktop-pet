@@ -463,8 +463,8 @@ export class PetController {
     const step = Math.min(dist, speed * dt) / dist;
     this.x += dx * step;
     this.y += dy * step;
-    this.vx = dx > 0 ? speed : -speed;
-    this.vy = dy > 0 ? speed : -speed;
+    this.vx = (dx / dist) * speed;
+    this.vy = (dy / dist) * speed;
     if (Math.abs(dx) > 2) this.facing = dx > 0 ? 1 : -1;
     // walking between two points in the air is intentional here, not a fall
     this.onGround = this.y >= this.groundY - 0.5;

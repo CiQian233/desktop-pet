@@ -8,11 +8,12 @@
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const RENDERER_OUT = join(ROOT, 'dist', 'renderer', 'renderer');
+/** Cover every renderer-side page (renderer, settings, bubble), not just pet. */
+const RENDERER_OUT = join(ROOT, 'dist', 'renderer');
 
 /** './core/atlas' -> './core/atlas.js'  (already-suffixed specifiers untouched) */
 const SPECIFIER = /(from\s+|import\s*\(\s*)(['"])(\.\.?\/[^'"]+?)\2/g;
@@ -27,25 +28,37 @@ async function walk(dir) {
   return out;
 }
 
-if (!existsSync(RENDERER_OUT)) {
-  console.error(`fix-esm-imports: ${RENDERER_OUT} missing -- run tsc first`);
-  process.exit(1);
+export async function fixEsmImports(rootDir = RENDERER_OUT) {
+  if (!existsSync(rootDir)) {
+    throw new Error(`fix-esm-imports: ${rootDir} missing -- run tsc first`);
+  }
+
+  let files = 0;
+  let rewrites = 0;
+
+  for (const file of await walk(rootDir)) {
+    const src = await readFile(file, 'utf8');
+    const out = src.replace(SPECIFIER, (match, prefix, quote, spec) => {
+      if (/\.(js|json|mjs|css)$/.test(spec)) return match;
+      rewrites += 1;
+      return `${prefix}${quote}${spec}.js${quote}`;
+    });
+    if (out !== src) {
+      await writeFile(file, out, 'utf8');
+      files += 1;
+    }
+  }
+
+  return { files, rewrites };
 }
 
-let files = 0;
-let rewrites = 0;
-
-for (const file of await walk(RENDERER_OUT)) {
-  const src = await readFile(file, 'utf8');
-  const out = src.replace(SPECIFIER, (match, prefix, quote, spec) => {
-    if (/\.(js|json|mjs|css)$/.test(spec)) return match;
-    rewrites += 1;
-    return `${prefix}${quote}${spec}.js${quote}`;
-  });
-  if (out !== src) {
-    await writeFile(file, out, 'utf8');
-    files += 1;
+const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntrypoint) {
+  try {
+    const { files, rewrites } = await fixEsmImports();
+    console.log(`fix-esm-imports: ${rewrites} specifiers in ${files} files`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
   }
 }
-
-console.log(`fix-esm-imports: ${rewrites} specifiers in ${files} files`);
