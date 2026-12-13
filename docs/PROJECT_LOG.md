@@ -962,7 +962,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
   - 创建 Release `v1.0`（标题 `CalicoPet v1.0`，tag 指向 `8133fcd`，正文为 `changelog/v1.0.md`，上传本机验收的 4 个附件：便携版、安装包、blockmap、`SHA256SUMS.txt`），GitHub API 返回的 4 个附件 SHA-256 摘要与本地完全一致；
   - tag 触发的 `release.yml`（run `48492642027`）在 3 秒内取消，零云端产物混入；随后以 `docs: finalize v1.0 release [skip ci]` 回填 CI 结果并同步 Release 正文。
 
-### 4ac. v1.1（1.1.0）：移除插件，内建六款花色、全屏自动隐藏与番茄钟/提醒（会话 26，2026-12-13，本地验收完成，未推送）
+### 4ac. v1.1（1.1.0）：移除插件，内建六款花色、全屏自动隐藏与番茄钟/提醒（会话 26，2026-12-13，已发布 GitHub）
 
 用户要求以资深全栈工程师身份接手并完整交付：通读代码后彻底移除插件机制；完成三项 P0 功能（多花色皮肤、全屏应用自动隐藏、番茄钟与久坐/喝水提醒）；全量自动化验证必须全部通过且不得削弱；打出 v1.1 双产物并完成成品验收；写更新日志。红线：运行时零依赖、源码一律 UTF-8 不得用 PowerShell 重写、`76×68` 像素与默认三花逐像素不变、不抢键盘焦点、配置向后兼容、不动历史产物与个人文件、不推送不发布。
 
@@ -995,7 +995,12 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
   - `dist/installer/CalicoPet-setup-1.1.0.exe.blockmap`（119,427 bytes，SHA-256 `f414ae6c74767f0052cef7221a84eadf37b71e3280518bc41ac3f597f8648173`）
   - 校验汇总：`dist/release-v1.1/SHA256SUMS.txt`；更新日志：`changelog/v1.1.md`。
 - **成品验收**：便携版冒烟通过且 `%TEMP%\CalicoPet` 无残留；便携版完整行为矩阵 **39/39**（含成品内真实检测进程的启动、应答、锁屏时退出与解锁后重启）；安装包在独立目录静默安装、6 秒冒烟启动与静默卸载全部通过，安装目录已清理；双产物 `app.asar` 逐字节一致（`a0b4b5d1e99018c7076d9feb0515b9a3264b811156afa31ae39567aa213e1879`），`resources/probes/fullscreen-probe.ps1` 与源码一致，仅保留 `en-US.pak` 与 `zh-CN.pak`，无插件文件；全部结束后 Electron、CalicoPet 与检测进程残留为 0。
-- **清理与边界**：已删除本轮过程产物（`dist/v11-work/`、`dist/installer-smoke/`，以及 `dist/smoke/` 下今日写入的 90 项），`dist/smoke/` 中其余 176 项历史文件、旧版本发布物、工作区原有的 `preview/frames/{chibi,real,retro}` 删除与个人文件均保持不动；验收证据（各项日志、矩阵逐例结果、包内容核对、历史产物比对、30 张设置页截图）保存在 `dist/release-v1.1/`。未推送、未创建 tag 与 Release，GitHub Actions 未在 v1.1 代码上运行。
+- **清理与边界**：已删除本轮过程产物（`dist/v11-work/`、`dist/installer-smoke/`，以及 `dist/smoke/` 下今日写入的临时目录），`dist/smoke/` 中历史文件、旧版本发布物、工作区原有的 `preview/frames/{chibi,real,retro}` 删除与个人文件（含本地任务提示词与交付记录）均保持未入库；同时修复 `README.md` 顶部 `h1` 底边分割线与右侧舞台卡片重合的问题（标题移至 `<picture>` 上方）并同步将两张自适应舞台 GIF 徽章刷新为 `v1.1.0`。
+- **发布到 GitHub**（对照 v1.0 流程）：
+  - 主发布提交 `c55e342`（`feat: release v1.1 coats, fullscreen auto-hide, companion timers and remove plugins`，44 个文件，0 泄漏）推送至 `origin/main`；
+  - `main` CI（run `49078388317`）**全部通过**（4 分 57 秒：依赖审计、126 帧素材/过渡审计、文本守卫、构建、单测 **70/70**、冒烟、行为矩阵 **39/39**、Windows 原生命中）；
+  - 创建 Release `v1.1`（标题 `CalicoPet v1.1`，tag 指向 `c55e342`，正文为 `changelog/v1.1.md`，上传本机验收的 4 个附件：便携版、安装包、blockmap、`SHA256SUMS.txt`），GitHub API 返回的 4 个附件 SHA-256 摘要与本地逐项一致；
+  - tag 触发的 `release.yml`（run `49078954081`）在排队阶段及时取消，零云端产物混入；随后以 `docs: finalize v1.1 release [skip ci]` 回填 CI 与发布记录并同步 Release 正文。
 
 ---
 
@@ -1067,7 +1072,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 | 2026-12-04 | — | **v0.4.1 发布**（补记；本日志此前未记录，内容以 `changelog/v0.4.1.md` 为准）：构建链依赖安全、运动边界与 IPC 权限、主进程与测试探针拆分、日志恢复、配置迁移、测试门禁；提交与 tag `0abea45` | `changelog/v0.4.1.md`, `src/main/test-probe.ts`, `dist/release-v041/**` |
 | 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已发布 GitHub：提交与 tag `47295ea`，`main` 的 CI 首次全绿，Release 4 个附件）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
 | 2026-12-10 | 25 | **v1.0（1.0.0）全面升级、README 双风格动态卡片与 GitHub 正式发布**（提交与 tag `8133fcd`，`main` CI `48492439386` 全绿，Release 4 附件远端 SHA-256 核验一致）：质量精修（空闲调度停用清零与时钟平移、动态 DPR 画布同步、去高 DPI 阈值重复缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切与 IPC 去重、主进程日志安全与自启按需写入）；重构矢量掩码姿态引擎落地全套 **14 组 / 126 帧** 新版动作（基线 126/126）；修复设置窗截断无法滚动 Bug 并全面重构 7 分页，新增双风格持久化切换（默认 **暖系现代** / 可选 **像素手账**）、活体像素猫舞台、实时气泡预览与 7 动作像素图鉴；为 `README.md` 新增 1:1 复刻侧栏舞台卡片的明暗自适应循环 GIF（暖系现代 / 像素手账）并同步更新 `README.md`、`PLAN.md` 与 `changelog/v1.0.md`；单测 **28/28**、开发版及便携版矩阵均 **36/36**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致 | `changelog/v1.0.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/**`, `tools/chibi_hd.py`, `tools/natural_frames.py`, `tools/export_chibi_hd.py`, `art/sprites/chibi-hd/**`, `tools/baselines/transition-before-hashes.json`, `scripts/*.mjs`, `scripts/*.test.mjs`, `package.json`, `dist/portable/CalicoPet-portable-1.0.0.exe`, `dist/installer/CalicoPet-setup-1.0.0.exe`, `dist/release-v1.0/SHA256SUMS.txt`（详见 §4ab） |
-| 2026-12-13 | 26 | **v1.1（1.1.0）：移除插件机制，内建六款猫咪花色、全屏应用自动隐藏与番茄钟/久坐喝水提醒（本地复审优化并验收完成；未推送、未创建 tag 与 Release，CI 未运行）**：22 色查表重着色花色（不新增素材，默认三花逐像素不变，复审精修丝绒黑猫色板与跨花色遮罩缓存复用）、纯函数全屏判定 + 单个隐藏 Per-Monitor-V2 DPI 感知 PowerShell 检测进程（兼容 UWP 全屏应用）、可注入时钟的番茄钟/提醒调度（只用动作与气泡，复审修复队列优先级/TTL、设置窗倒计时刷新与重载专注态同步）；设置页以「专注与提醒」替换「插件」并收紧为 `880×660` 一屏无裁切；7 个新配置项均带默认值与范围校验；单测 **70/70**、开发版与便携版矩阵均 **39/39**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致、27 个历史产物未动 | `changelog/v1.1.md`, `README.md`, `PLAN.md`, `src/main/companion-core.ts`, `src/main/fullscreen-policy.ts`, `src/main/fullscreen-watch.ts`, `src/renderer/core/coats.ts`, `src/renderer/core/coat-bitmap.ts`, `scripts/fullscreen-probe.ps1`, `scripts/*.test.mjs`, `src/**`, `package.json`, `dist/portable/CalicoPet-portable-1.1.0.exe`, `dist/installer/CalicoPet-setup-1.1.0.exe`, `dist/release-v1.1/**`（详见 §4ac） |
+| 2026-12-13 | 26 | **v1.1（1.1.0）：移除插件机制，内建六款猫咪花色、全屏应用自动隐藏与番茄钟/久坐喝水提醒（已发布 GitHub：提交与 tag `c55e342`，`main` CI `49078388317` 全绿，Release 4 附件远端 SHA-256 核验一致）**：22 色查表重着色花色（不新增素材，默认三花逐像素不变，复审精修丝绒黑猫色板与跨花色遮罩缓存复用）、纯函数全屏判定 + 单个隐藏 Per-Monitor-V2 DPI 感知 PowerShell 检测进程（兼容 UWP 全屏应用）、可注入时钟的番茄钟/提醒调度（只用动作与气泡，复审修复队列优先级/TTL、设置窗倒计时刷新与重载专注态同步）；设置页以「专注与提醒」替换「插件」并收紧为 `880×660` 一屏无裁切；修复 `README.md` 舞台卡片与标题分割线重合并刷新 `v1.1.0` 舞台动图；单测 **70/70**、开发版与便携版矩阵均 **39/39**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致、27 个历史产物未动 | `changelog/v1.1.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/main/companion-core.ts`, `src/main/fullscreen-policy.ts`, `src/main/fullscreen-watch.ts`, `src/renderer/core/coats.ts`, `src/renderer/core/coat-bitmap.ts`, `scripts/fullscreen-probe.ps1`, `scripts/*.test.mjs`, `src/**`, `package.json`, `dist/portable/CalicoPet-portable-1.1.0.exe`, `dist/installer/CalicoPet-setup-1.1.0.exe`, `dist/release-v1.1/SHA256SUMS.txt`（详见 §4ac） |
 
 > **会话归属存疑**：会话 5 与 6 的精确切分无从考证（会话原文不可读，见 §4l），
 > 上表按内容归并；时间线与结论本身均来自 §4g–§4k 与代码实测。
@@ -1103,7 +1108,6 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 
 ### 还没做 / 下次可以接着做
 
-- **v1.1 尚未发布**：产物与更新日志（`changelog/v1.1.md`）已就绪，但没有推送、没有创建 tag 与 Release，GitHub Actions 也没有在 v1.1 代码上运行。发布时按 v1.0 的流程走，并记得处理下面说的 Release 工作流；推送后先看 CI 的行为矩阵步骤（本地开发版约 5 分钟，便携版约 9 分钟）。
 - **真实全屏下的自动隐藏**：矩阵用“喂入样本”的方式走完了隐藏与恢复的状态机，也在成品里验证了真实检测进程能启动、按节奏应答、锁屏时退出；对真实前台窗口验证了“不铺满屏幕就不触发”。但“外部全屏窗口出现 → 桌宠隐藏 → 退出后恢复”这条真实路径还没有在游戏或全屏视频里跑过，需要人工验收。
 - **声音能力**：v0.4.0 已提供气泡台词但不播放音效；设置中心声音页仅说明现状，后续若加入音效需单独验收开关与打扰策略。
 - **硬件人工验收**：真实双屏热插拔、混合 DPI、真实拔电/锁屏/休眠仍需人工覆盖；自动测试使用受控状态与单屏环境。
