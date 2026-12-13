@@ -46,8 +46,10 @@ jobs:
       - name: Smoke test
         timeout-minutes: 5
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1 -Seconds 6
+      # 39 cases since v1.1 (coats, full-screen auto-hide, the companion timers
+      # and the settings page); the four new ones take a few seconds each
       - name: Full behaviour matrix
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1
       - name: Windows native shape hit test
         timeout-minutes: 5

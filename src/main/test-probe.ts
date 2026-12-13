@@ -1,8 +1,10 @@
-import { BrowserWindow, powerMonitor, screen, type Menu, type Point, type Rectangle } from 'electron';
+import { BrowserWindow, powerMonitor, screen, type Menu, type MenuItemConstructorOptions, type Point, type Rectangle } from 'electron';
 import { writeFileSync } from 'node:fs';
 
-import type { ConfigStore, PetConfig, PetScale } from './config';
+import type { ConfigStore, PetCoat, PetConfig, PetScale } from './config';
 import { runSettingsProbe } from './settings-probe';
+import type { CompanionAction, CompanionCue, CompanionSnapshot } from '../shared/ipc';
+import type { ForegroundReport, PresenceReason } from './fullscreen-policy';
 
 export interface SmokeDiag {
   ready: boolean;
@@ -51,6 +53,77 @@ export interface ProbeContext {
   naturalActionKeys: string[];
   testProbe: string;
   logFile: string;
+  // v1.1: the companion timers and the full-screen auto-hide
+  companion: {
+    snapshot(): CompanionSnapshot;
+    action(action: CompanionAction): CompanionSnapshot;
+    /** move the companion clocks forward at once */
+    advance(ms: number): void;
+    pendingCue(): CompanionCue | null;
+  };
+  fullscreen: {
+    /** feed a sample as if the detector had reported it */
+    simulate(hit: boolean): void;
+    /** the acting is over: the real detector's answers decide again */
+    unsimulate(): void;
+    covering(): boolean;
+    polling(): boolean;
+    helperPid(): number | null;
+    lastHelperPid(): number | null;
+    helperAlive(): boolean;
+    whenHelperGone(): Promise<void>;
+    samples(): ForegroundReport[];
+    /** detector answers so far, right or wrong */
+    sampleCount(): number;
+  };
+  presence: {
+    reason(): PresenceReason;
+    activityActive(): boolean;
+    refresh(): void;
+    trayTooltip(): string;
+  };
+  /** the tray / context menu as plain items, built for right now and shown to nobody */
+  menuTemplate(): MenuItemConstructorOptions[];
+}
+
+/** what the renderer's coat audit answers */
+interface CoatAuditReport {
+  coat: string;
+  frame: string;
+  facing: number;
+  scale: number;
+  nativeWidth: number;
+  nativeHeight: number;
+  mismatchedPixels: number;
+  stalePixels: number;
+  missingPixels: number;
+  changedPixels: number;
+  recolouredPixels: number;
+  alphaValues: number[];
+  unexpectedColors: number[];
+  outlineChanged: number;
+  structuralChanged: number;
+  unmappedColours: number[];
+  passthrough: boolean;
+  framesBuilt: number;
+  ok: boolean;
+}
+
+/** one menu item with its submenu already flattened away */
+interface ProbeMenuItem {
+  label?: string;
+  type?: string;
+  checked?: boolean;
+  enabled?: boolean;
+  submenu?: ProbeMenuItem[];
+  click?: () => void;
+}
+
+/** every item of a menu template, submenus included, in reading order */
+function menuItems(context: ProbeContext): ProbeMenuItem[] {
+  const walk = (items: ProbeMenuItem[]): ProbeMenuItem[] =>
+    items.flatMap((item) => [item, ...walk(item.submenu ?? [])]);
+  return walk(context.menuTemplate() as unknown as ProbeMenuItem[]);
 }
 
 export async function runProbe(diag: SmokeDiag, ctx: ProbeContext): Promise<Record<string, unknown>> {
@@ -1896,6 +1969,682 @@ export async function runProbe(diag: SmokeDiag, ctx: ProbeContext): Promise<Reco
       periodLabel && belowPlacement && tailUncropped && tailFollows && edgeInside && hiddenOnDisable && blocked && randomOff;
     return { dialogueCheck: { settings: settingsReport, samples, spoken, shown, visible, inside,
       periodLabel, belowPlacement, tailUncropped, tailTop: edge.tailTop, tailFollows, edgeInside, hiddenOnDisable, blocked, randomOff, ok } };
+  }
+
+  // "coat": every coat is the calico artwork with its colours remapped, and
+  // nothing else. For each scale and both facings the renderer's audit compares
+  // the real backing store with an independently recoloured copy of the source
+  // frame, and the click mask and the native window shape are compared with the
+  // calico's for the very same frozen frame -- which is what keeps the outline
+  // and the click-through identical whatever the cat wears.
+  if (TEST_PROBE === 'coat') {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const COAT_KEYS: PetCoat[] = ['calico', 'ginger', 'tuxedo', 'blue', 'siamese', 'black'];
+    const before = store.all();
+    const area = activeArea();
+
+    /** a real drag: it turns the cat toward the pointer and leaves it on the ground */
+    const dragBy = async (dx: number) => {
+      await js(`() => {
+        const t = window.__petTest;
+        const p = t.info().pet;
+        const y = p.y - Math.round((${SPRITE_NATIVE.h} * p.scale) / 2);
+        t.beginDrag(p.x, y);
+        t.updateDrag(p.x + (${dx}), y);
+        t.finishDrag();
+      }`);
+      let last = '';
+      for (let i = 0; i < 60; i++) {
+        await wait(60);
+        const now = (await js(`() => {
+          const i = window.__petTest.info();
+          return [Math.round(i.pet.x), Math.round(i.pet.y), i.moving ? 1 : 0, i.pet.hover > 0.5 ? 1 : 0].join(' ');
+        }`)) as string;
+        if (now === last && now.endsWith('0 0')) break;
+        last = now;
+      }
+    };
+
+    await js('async () => { await window.__petTest.patch({ mode: "rest", paused: false, bubblesEnabled: false }); }');
+    await wait(450);
+    // park it mid-screen, so both turning drags below have room
+    const startX = (await js('Math.round(window.__petTest.info().pet.x)')) as number;
+    await dragBy(area.x + Math.round(area.width / 2) - startX);
+
+    const rows: Array<Record<string, unknown>> = [];
+    let auditFailures = 0;
+    let shapeFailures = 0;
+    let maskMismatches = 0;
+    let shapeMismatches = 0;
+    let turnFailures = 0;
+    let positionDrift = 0;
+    let framesBuilt = 0;
+    for (const scale of [2, 3, 4, 6] as PetScale[]) {
+      patch({ scale });
+      await wait(550);
+      for (const facing of [-1, 1] as const) {
+        await dragBy(facing * 70);
+        if ((await js('window.__petTest.info().facing')) !== facing) turnFailures++;
+        // freeze on one frame, so every coat is judged on the very same picture
+        patch({ paused: true });
+        await wait(250);
+        let maskOf = '';
+        let shapeOf = '';
+        let origin: { x: number; y: number } | null = null;
+        for (const coat of COAT_KEYS) {
+          patch({ coat });
+          await wait(260);
+          const audit = (await js('window.__petTest.coatAudit()')) as CoatAuditReport;
+          const probe = (await js(`() => {
+            const t = window.__petTest;
+            const r = t.info().windowRect;
+            const p = t.info().pet;
+            const bits = [];
+            for (let y = 2; y < r.height; y += 3) {
+              for (let x = 2; x < r.width; x += 3) bits.push(t.hitTest(r.x + x, r.y + y) ? '1' : '0');
+            }
+            return { bits: bits.join(''), x: p.x, y: p.y };
+          }`)) as { bits: string; x: number; y: number };
+          const shape = JSON.stringify(ctx.getShapeSnapshot().rects.map((rect) => [rect.x, rect.y, rect.width, rect.height]));
+          if (coat === 'calico') {
+            maskOf = probe.bits;
+            shapeOf = shape;
+            origin = { x: probe.x, y: probe.y };
+          } else {
+            if (probe.bits !== maskOf) maskMismatches++;
+            if (shape !== shapeOf) shapeMismatches++;
+            positionDrift = Math.max(positionDrift, Math.hypot(probe.x - (origin?.x ?? probe.x), probe.y - (origin?.y ?? probe.y)));
+          }
+          framesBuilt = audit.framesBuilt;
+          // the calico is the untouched artwork itself; any other coat went through the lookup
+          const expectation = audit.coat === coat && audit.facing === facing && audit.scale === scale &&
+            (coat === 'calico' ? audit.passthrough && audit.recolouredPixels === 0 : !audit.passthrough && audit.recolouredPixels > 0);
+          if (!audit.ok) auditFailures++;
+          if (!expectation) shapeFailures++;
+          rows.push({ scale, facing: audit.facing, coat, frame: audit.frame, recoloured: audit.recolouredPixels,
+            mismatched: audit.mismatchedPixels, extra: audit.unexpectedColors.length, alpha: [...new Set(audit.alphaValues)],
+            outline: audit.outlineChanged, structural: audit.structuralChanged, unmapped: audit.unmappedColours.length,
+            ok: audit.ok && expectation });
+        }
+        patch({ paused: false });
+        await wait(250);
+      }
+    }
+
+    // A hot swap: an action in progress carries on from its frame, and the new
+    // coat is on screen within a frame or two.
+    await js('window.__petTrace = true;');
+    await js('window.__petTest.playNatural("greet")');
+    await wait(260);
+    const swap = (await js(`async () => {
+      const t = window.__petTest;
+      const before = t.animState();
+      const started = performance.now();
+      await t.patch({ coat: 'siamese' });
+      let ms = -1;
+      for (let i = 0; i < 120 && ms < 0; i++) {
+        if (window.__petDiag && window.__petDiag.coat.current === 'siamese') ms = Math.round(performance.now() - started);
+        else await new Promise((resolve) => setTimeout(resolve, 8));
+      }
+      const after = t.animState();
+      const audit = t.coatAudit();
+      return {
+        before: { override: before.override, index: before.index },
+        after: { override: after.override, index: after.index },
+        ms, audit,
+      };
+    }`)) as {
+      before: { override: string | null; index: number };
+      after: { override: string | null; index: number };
+      ms: number;
+      audit: CoatAuditReport;
+    };
+    await js('window.__petTrace = false;');
+
+    // and back home: the default cat is drawn from its own PNGs again
+    patch({ coat: 'calico' });
+    await wait(320);
+    const home = (await js('window.__petTest.coatAudit()')) as CoatAuditReport;
+    patch({ coat: before.coat, scale: before.scale, paused: before.paused, mode: before.mode, bubblesEnabled: before.bubblesEnabled });
+
+    const carriedOn = swap.before.override === 'greet' && swap.after.override === 'greet' &&
+      swap.after.index >= swap.before.index && swap.after.index <= swap.before.index + 2;
+    const roundTrip = home.ok && home.passthrough && home.recolouredPixels === 0;
+    const ok = rows.length === 48 && auditFailures === 0 && shapeFailures === 0 && maskMismatches === 0 &&
+      shapeMismatches === 0 && turnFailures === 0 && positionDrift <= 1 && swap.audit.ok && swap.ms >= 0 &&
+      swap.ms <= 400 && carriedOn && roundTrip && framesBuilt > 0;
+    return {
+      coatCheck: {
+        audits: rows.length, auditFailures, shapeFailures, maskMismatches, shapeMismatches, turnFailures,
+        positionDrift: Math.round(positionDrift * 100) / 100, framesBuilt,
+        hotSwitchMs: swap.ms, swap: { before: swap.before, after: swap.after, auditOk: swap.audit.ok }, carriedOn,
+        roundTrip, ok, rows,
+      },
+    };
+  }
+
+  // "fullscreen": the pet steps aside for a full-screen app on its own display
+  // and comes back unchanged. The rules are unit-tested in fullscreen-policy.ts;
+  // this runs the real wiring -- the window, the frame loop, the tray, the
+  // settings page -- plus one real detector helper, which must be let go the
+  // moment it is not needed.
+  if (TEST_PROBE === 'fullscreen') {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const pet = win!;
+    const before = store.all();
+    const state = () => ({
+      reason: ctx.presence.reason(),
+      visible: pet.isVisible(),
+      active: ctx.presence.activityActive(),
+      polling: ctx.fullscreen.polling(),
+      tooltip: ctx.presence.trayTooltip(),
+    });
+    // with the trace on, the diagnostics are published every frame: a loop that
+    // still ran while hidden would show, a stopped one keeps its last count
+    await js('window.__petTrace = true;');
+    const loops = () => js('window.__petDiag ? window.__petDiag.loopCount : -1') as Promise<number>;
+    const base = () => js('window.__petTest.animState().base') as Promise<string>;
+
+    const initial = state();
+    // just under the doze threshold: a restore that forgot the pause would doze at once
+    await js('window.__petTest.ageIdle(23000)');
+    await wait(300);
+
+    // seen once is not enough; a window that is merely resizing costs one sample
+    ctx.fullscreen.simulate(true);
+    const oneSample = state();
+    ctx.fullscreen.simulate(true);
+    await wait(300);
+    const covered = state();
+    /** what the renderer believes: its activity flag and its frame counter */
+    const rendererView = () => js(`() => {
+      const activity = window.__petTest.info().activity;
+      return { active: activity.active, loops: activity.loopCount, resets: activity.activityResets, published: window.__petDiag ? window.__petDiag.loopCount : -1 };
+    }`) as Promise<{ active: boolean; loops: number; resets: number; published: number }>;
+    const viewA = await rendererView();
+    const loopA = await loops();
+    await wait(700);
+    const loopB = await loops();
+    const viewB = await rendererView();
+    // 2.5 s of full screen, then the app closes
+    await wait(1700);
+    ctx.fullscreen.simulate(false);
+    await wait(300);
+    const restored = state();
+    let dozedAfterRestore = false;
+    for (let i = 0; i < 8; i++) {
+      await wait(130);
+      if ((await base()) === 'sleep') dozedAfterRestore = true;
+    }
+    // control: the same clock still lets a resting cat doze
+    await js('window.__petTest.ageIdle(27000)');
+    let controlDozes = false;
+    for (let i = 0; i < 25 && !controlDozes; i++) {
+      await wait(100);
+      controlDozes = (await base()) === 'sleep';
+    }
+
+    // the user's own hide wins: a full-screen app ending does not bring the cat back
+    ctx.fullscreen.simulate(true);
+    ctx.fullscreen.simulate(true);
+    await wait(250);
+    ctx.togglePetVisibility();
+    const manualOverFullscreen = state();
+    ctx.fullscreen.simulate(false);
+    await wait(200);
+    const staysHidden = state();
+    ctx.togglePetVisibility();
+    await wait(250);
+    const shownAgain = state();
+
+    // hidden by the user: nothing watches meanwhile, and showing the cat again
+    // starts the detector afresh
+    ctx.togglePetVisibility();
+    await wait(200);
+    const noDetectorWhileHidden = !ctx.fullscreen.polling();
+    ctx.togglePetVisibility();
+    await wait(250);
+    const shownByUser = state();
+
+    // the switch turned off while hidden: the pet returns at once and nothing watches
+    ctx.fullscreen.simulate(true);
+    ctx.fullscreen.simulate(true);
+    await wait(250);
+    patch({ autoHideFullscreen: false });
+    await wait(300);
+    const switchOff = state();
+    patch({ autoHideFullscreen: true });
+    await wait(300);
+    const switchOn = state();
+
+    // a locked screen outranks it, and unlocking must not flash the cat over an
+    // app that is still full screen
+    ctx.setScreenLocked(true);
+    await wait(200);
+    ctx.fullscreen.simulate(true);
+    ctx.fullscreen.simulate(true);
+    const lockedState = state();
+    ctx.setScreenLocked(false);
+    await wait(250);
+    const unlockedIntoFullscreen = state();
+    ctx.fullscreen.simulate(false);
+    await wait(250);
+    const unlockedFree = state();
+
+    // the settings page and the menu say what is going on
+    const settings = openSettingsWindow();
+    if (settings.webContents.isLoading()) {
+      await new Promise<void>((resolve) => settings.webContents.once('did-finish-load', () => resolve()));
+    }
+    const pageView = () => settings.webContents.executeJavaScript(`(async () => {
+      document.querySelector('[data-tab="dnd"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      const s = await window.settings.getState();
+      const pill = document.getElementById('fullscreen-state-pill');
+      return {
+        autoHidden: s.autoHidden, watching: s.fullscreenWatch,
+        switchOn: document.getElementById('setting-autohide').checked,
+        pillHidden: pill.hidden, pillText: pill.textContent,
+        status: document.getElementById('stage-status').textContent,
+      };
+    })()`, true) as Promise<{ autoHidden: boolean; watching: boolean; switchOn: boolean; pillHidden: boolean; pillText: string; status: string }>;
+    const pageVisible = await pageView();
+    ctx.fullscreen.simulate(true);
+    ctx.fullscreen.simulate(true);
+    await wait(450);
+    const pageHidden = await pageView();
+    const menuWhileHidden = menuItems(ctx).some((item) => item.label === '全屏应用运行中 · 已自动隐藏');
+    const menuWhileVisible = menuItems(ctx).some((item) => item.label === '隐藏桌宠');
+    ctx.fullscreen.simulate(false);
+    await wait(450);
+    const pageBack = await pageView();
+    settings.close();
+
+    // the real detector: one hidden helper that answers, and is let go when the
+    // screen is locked. Its answers did not decide anything above.
+    ctx.fullscreen.unsimulate();
+    let real: ForegroundReport | null = null;
+    for (let i = 0; i < 125 && !real; i++) {
+      real = ctx.fullscreen.samples().find((sample) => sample.ok) ?? null;
+      if (!real) await wait(200);
+    }
+    const helperPid = ctx.fullscreen.helperPid();
+    const count0 = ctx.fullscreen.sampleCount();
+    await wait(4200);
+    const count1 = ctx.fullscreen.sampleCount();
+    ctx.setScreenLocked(true);
+    const pollingWhileLocked = ctx.fullscreen.polling();
+    await Promise.race([ctx.fullscreen.whenHelperGone(), wait(6000)]);
+    const helperStopped = !ctx.fullscreen.helperAlive();
+    let helperExited = false;
+    if (helperPid !== null) {
+      try {
+        process.kill(helperPid, 0);
+      } catch {
+        helperExited = true;
+      }
+    }
+    ctx.setScreenLocked(false);
+    const count2 = ctx.fullscreen.sampleCount();
+    let answeredAgain = false;
+    for (let i = 0; i < 125 && !answeredAgain; i++) {
+      await wait(200);
+      const samples = ctx.fullscreen.samples();
+      answeredAgain = ctx.fullscreen.sampleCount() > count2 && samples[samples.length - 1]?.ok === true;
+    }
+    const secondPid = ctx.fullscreen.helperPid();
+
+    // leave everything as it was found
+    await js('window.__petTrace = false;');
+    ctx.fullscreen.unsimulate();
+    ctx.setScreenLocked(false);
+    patch({ autoHideFullscreen: before.autoHideFullscreen });
+    if (ctx.isManuallyHidden()) ctx.togglePetVisibility();
+
+    const checks = {
+      startsVisible: initial.reason === 'visible' && initial.visible && initial.active && initial.polling,
+      oneSampleIgnored: oneSample.visible === true && oneSample.reason === 'visible',
+      hidesForFullscreen: covered.reason === 'fullscreen' && !covered.visible && !covered.active && covered.polling,
+      nothingPersisted: store.all().paused === before.paused,
+      loopStopped: viewA.active === false && viewB.active === false && viewA.loops === viewB.loops && loopA === loopB,
+      tooltipSaysHidden: covered.tooltip.includes('全屏应用运行中'),
+      restoredAtOnce: restored.reason === 'visible' && restored.visible && restored.active,
+      restoreNotSleepy: dozedAfterRestore === false,
+      dozeClockAlive: controlDozes,
+      manualWins: manualOverFullscreen.reason === 'manual' && !manualOverFullscreen.visible && !manualOverFullscreen.polling,
+      staysHidden: staysHidden.reason === 'manual' && !staysHidden.visible,
+      shownAgain: shownAgain.reason === 'visible' && shownAgain.visible && shownAgain.polling,
+      noDetectorWhileHidden,
+      shownByUser: shownByUser.reason === 'visible' && shownByUser.visible && shownByUser.polling,
+      switchOffShows: switchOff.reason === 'visible' && switchOff.visible && !switchOff.polling,
+      switchOnWatches: switchOn.reason === 'visible' && switchOn.polling,
+      lockOutranks: lockedState.reason === 'system' && !lockedState.active && !lockedState.polling,
+      noFlashAfterUnlock: unlockedIntoFullscreen.reason === 'fullscreen' && !unlockedIntoFullscreen.visible,
+      unlockedFree: unlockedFree.reason === 'visible' && unlockedFree.visible,
+      // while the detector runs the card says so; it only turns prominent when
+      // the pet is actually out of the way
+      pageVisible: pageVisible.autoHidden === false && pageVisible.watching && pageVisible.switchOn &&
+        pageVisible.pillHidden === false && pageVisible.pillText === '全屏检测运行中',
+      pageHidden: pageHidden.autoHidden === true && pageHidden.pillHidden === false &&
+        pageHidden.pillText.includes('已自动隐藏') && pageHidden.status.includes('全屏免打扰'),
+      pageBack: pageBack.autoHidden === false && pageBack.pillText === '全屏检测运行中',
+      menuSaysHidden: menuWhileHidden,
+      menuVisible: menuWhileVisible,
+      helperAnswered: !!real,
+      helperCadence: count1 - count0 >= 2,
+      helperStoppedOnLock: pollingWhileLocked === false && helperStopped && helperExited,
+      helperRestarts: answeredAgain,
+    };
+    const realHit = real ? (await import('./fullscreen-policy')).isFullscreenOnPetDisplay(real) : null;
+    return {
+      fullscreenCheck: {
+        ...checks,
+        states: { initial, oneSample, covered, restored, manualOverFullscreen, staysHidden, shownAgain, switchOff, switchOn,
+          lockedState, unlockedIntoFullscreen, unlockedFree },
+        whileHidden: { viewA, loopA, loopB, viewB },
+        page: { pageVisible, pageHidden, pageBack },
+        real: real ? { ...real, hit: realHit } : null,
+        helper: { pid: helperPid, secondPid, samplesBefore: count0, samplesAfter: count1, restarted: count2 > count1 },
+        ok: Object.values(checks).every(Boolean),
+      },
+    };
+  }
+
+  // "companion": the pomodoro and the reminders from end to end -- settings
+  // page and menu, IPC, the scheduler, the tray, the cat's performance and its
+  // bubble. The scheduler's clock is moved forward by hand, so minutes pass in
+  // milliseconds; what is watched is everything around the clock.
+  if (TEST_PROBE === 'companion') {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const before = store.all();
+    const MIN = 60_000;
+    patch({
+      mode: 'rest', paused: false, bubblesEnabled: true, petName: '团子', personality: 'lively',
+      pomodoroFocusMinutes: 5, pomodoroBreakMinutes: 5, pomodoroAutoNext: false,
+      breakReminderEnabled: false, breakReminderMinutes: 45,
+    });
+    ctx.companion.action('reset');
+    await wait(450);
+
+    const settings = openSettingsWindow();
+    if (settings.webContents.isLoading()) {
+      await new Promise<void>((resolve) => settings.webContents.once('did-finish-load', () => resolve()));
+    }
+    /** run a snippet on the settings page, with a `wait` helper in scope */
+    const page = async <T>(body: string): Promise<T> =>
+      settings.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        ${body}
+      })()`, true) as Promise<T>;
+    type PetView = {
+      companion: { focus: boolean; played: Record<string, number>; last: string; queued: string[] };
+      base: string;
+      override: string | null;
+      moving: boolean;
+    };
+    const petView = () => js(`() => {
+      const t = window.__petTest;
+      const a = t.animState();
+      return { companion: t.companionState(), base: a.base, override: a.override, moving: t.info().moving };
+    }`) as Promise<PetView>;
+    /** the overrides the animator shows, in order, until `until` holds or the time is up */
+    const watchAnims = async (ms: number, until?: (seen: string[]) => boolean): Promise<string[]> => {
+      const seen: string[] = [];
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) {
+        const view = await petView();
+        if (view.override && seen[seen.length - 1] !== view.override) seen.push(view.override);
+        if (until?.(seen)) break;
+        await wait(90);
+      }
+      return seen;
+    };
+    /** wait for the action on screen to finish (or give up) */
+    const waitQuiet = async (ms: number): Promise<void> => {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline && (await petView()).override !== null) await wait(100);
+    };
+    const bubble = ensureBubbleWindow();
+    if (bubble.webContents.isLoading()) {
+      await new Promise<void>((resolve) => bubble.webContents.once('did-finish-load', () => resolve()));
+    }
+    const readBubble = () => bubble.webContents.executeJavaScript(`({
+      name: document.getElementById('bubble-name').textContent,
+      text: document.getElementById('bubble-text').textContent,
+      label: document.getElementById('bubble-period').textContent,
+      shown: document.getElementById('bubble-card').classList.contains('show'),
+    })`, true) as Promise<{ name: string; text: string; label: string; shown: boolean }>;
+    /** every line this cat's personality has for a cue */
+    const linesFor = (cue: string) => js(`() => {
+      const texts = new Set();
+      for (let i = 0; i < 80; i++) texts.add(window.__petTest.dialogueSample(${JSON.stringify(cue)}, 8 + (i % 12)).text);
+      return [...texts];
+    }`) as Promise<string[]>;
+    const seconds = (label: string) => {
+      const [minutes, secs] = label.split(':').map(Number);
+      return minutes * 60 + secs;
+    };
+    /** the bubble said a line of this cue's pool, for this cat */
+    const said = (line: { text: string; label: string; shown: boolean; name: string }, label: string, pool: string[]) =>
+      line.shown && line.name === '团子' && line.label === label && pool.includes(line.text);
+
+    // 1. start from the settings page
+    const started = await page<{ phase: string; total: number; label: string; pill: string; time: string; primary: string;
+      resetEnabled: boolean; status: string; page: string; focusInput: string }>(`
+      document.querySelector('[data-tab="companion"]').click();
+      await wait(200);
+      document.getElementById('pomodoro-primary').click();
+      await wait(500);
+      const s = await window.settings.getCompanion();
+      return {
+        phase: s.pomodoro.phase, total: s.pomodoro.totalMs, label: s.pomodoro.remainingLabel,
+        pill: document.getElementById('pomodoro-phase-pill').textContent,
+        time: document.getElementById('pomodoro-time').textContent,
+        primary: document.getElementById('pomodoro-primary').textContent,
+        resetEnabled: !document.getElementById('pomodoro-reset').disabled,
+        status: document.getElementById('settings-status').textContent,
+        page: document.querySelector('[data-page].active').dataset.page,
+        focusInput: document.getElementById('setting-pomo-focus-input').value,
+      };`);
+
+    // 2. the cat settles down, keeps still and quiet, and says so
+    await wait(350);
+    const focusView = await petView();
+    const startBubble = await readBubble();
+    const startLines = await linesFor('focus-start');
+    const tooltipFocus = ctx.presence.trayTooltip();
+
+    // 3. the page counts down with the tray
+    await wait(1300);
+    const live = await page<{ time: string; label: string }>(`
+      const s = await window.settings.getCompanion();
+      return { time: document.getElementById('pomodoro-time').textContent, label: s.pomodoro.remainingLabel };`);
+
+    // 4. pause from the page: the cat is released and the tray says so
+    const paused = await page<{ paused: boolean; primary: string; pill: string }>(`
+      document.getElementById('pomodoro-primary').click();
+      await wait(350);
+      const s = await window.settings.getCompanion();
+      return {
+        paused: s.pomodoro.paused,
+        primary: document.getElementById('pomodoro-primary').textContent,
+        pill: document.getElementById('pomodoro-phase-pill').textContent,
+      };`);
+    await wait(200);
+    const pausedView = await petView();
+    const tooltipPaused = ctx.presence.trayTooltip();
+
+    // 5. carry on from the menu
+    menuItems(ctx).find((item) => item.label === '继续计时')?.click?.();
+    await wait(450);
+    const resumed = ctx.companion.snapshot().pomodoro.paused === false;
+    const primaryAfterResume = await page<string>(`return document.getElementById('pomodoro-primary').textContent;`);
+
+    // 6. the focus session ends while the cat is dozing: woken, then a stretch
+    await js('window.__petTest.ageIdle(27000)');
+    let asleep = false;
+    for (let i = 0; i < 30 && !asleep; i++) {
+      await wait(100);
+      asleep = (await petView()).base === 'sleep';
+    }
+    ctx.companion.advance(5 * MIN + 1000);
+    await wait(300);
+    const atBreak = ctx.companion.snapshot().pomodoro;
+    const endBubble = await readBubble();
+    const endView = await petView();
+    const endLines = await linesFor('focus-end');
+    const endAnims = await watchAnims(7000, (seen) => seen.includes('stretch'));
+    await waitQuiet(8000);
+
+    // 7. the break ends: back to idle with a soft word
+    ctx.companion.advance(5 * MIN + 1000);
+    await wait(300);
+    const atIdle = ctx.companion.snapshot().pomodoro;
+    const breakView = await petView();
+    const breakBubble = await readBubble();
+    const breakLines = await linesFor('break-end');
+    const breakAnims = await watchAnims(1500, (seen) => seen.includes('greet'));
+    const tooltipIdle = ctx.presence.trayTooltip();
+    await waitQuiet(7000);
+
+    // 8. auto-next: the break runs straight into the next focus session
+    ctx.companion.advance(31_000);
+    patch({ pomodoroAutoNext: true });
+    ctx.companion.action('start');
+    await wait(300);
+    ctx.companion.advance(5 * MIN + 1000);
+    await wait(300);
+    const intoBreak = ctx.companion.snapshot().pomodoro;
+    await waitQuiet(8000);
+    ctx.companion.advance(5 * MIN + 1000);
+    await wait(300);
+    const nextRound = ctx.companion.snapshot().pomodoro;
+    const nextView = await petView();
+    await waitQuiet(8000);
+    const reset = await page<{ phase: string; autonext: boolean }>(`
+      document.getElementById('pomodoro-reset').click();
+      await wait(350);
+      const autonext = document.getElementById('setting-pomo-autonext');
+      autonext.checked = false;
+      autonext.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(250);
+      return {
+        phase: (await window.settings.getCompanion()).pomodoro.phase,
+        autonext: (await window.settings.getState()).config.pomodoroAutoNext,
+      };`);
+
+    // 9. the sedentary and water reminders, one after the other
+    patch({ breakReminderEnabled: true, breakReminderMinutes: 10 });
+    await wait(250);
+    const armed = ctx.companion.snapshot().reminder;
+    const reminderPill = await page<string>(`return document.getElementById('break-state-pill').textContent;`);
+    ctx.companion.advance(10 * MIN);
+    await wait(300);
+    const sitView = await petView();
+    const sitBubble = await readBubble();
+    const sitAnims = await watchAnims(900, (seen) => seen.includes('stretch'));
+    await waitQuiet(8000);
+    ctx.companion.advance(10 * MIN);
+    await wait(300);
+    const waterView = await petView();
+    const waterBubble = await readBubble();
+    const waterAnims = await watchAnims(900, (seen) => seen.includes('greet'));
+    await waitQuiet(8000);
+
+    // 10. a reminder that falls due while the pet is hidden waits for it
+    ctx.companion.advance(9 * MIN + 20_000);
+    togglePetVisibility();
+    await wait(250);
+    ctx.companion.advance(41_000);
+    await wait(250);
+    const deferredCue = ctx.companion.pendingCue();
+    const hiddenView = await petView();
+    togglePetVisibility();
+    await wait(450);
+    const shownView = await petView();
+
+    // ... and one that nobody sees in time is skipped, not replayed late
+    ctx.companion.advance(9 * MIN + 20_000);
+    togglePetVisibility();
+    await wait(200);
+    ctx.companion.advance(41_000);
+    ctx.companion.advance(5 * MIN + 60_000);
+    const expiredCue = ctx.companion.pendingCue();
+    togglePetVisibility();
+    await wait(450);
+    const skippedView = await petView();
+
+    // 11. a locked screen stops the clock and keeps what is left of the session
+    ctx.companion.action('start');
+    ctx.companion.advance(MIN);
+    const beforeLock = ctx.companion.snapshot().pomodoro.remainingLabel;
+    ctx.setScreenLocked(true);
+    await wait(150);
+    ctx.companion.advance(10 * MIN);
+    const whileLocked = ctx.companion.snapshot().pomodoro.remainingLabel;
+    ctx.setScreenLocked(false);
+    await wait(150);
+    ctx.companion.advance(MIN);
+    const afterUnlock = ctx.companion.snapshot().pomodoro.remainingLabel;
+    const menuStatus = menuItems(ctx).find((item) => (item.label ?? '').startsWith('番茄钟：'))?.label ?? '';
+
+    // leave everything as it was found
+    ctx.companion.action('reset');
+    patch({
+      mode: before.mode, paused: before.paused, bubblesEnabled: before.bubblesEnabled, petName: before.petName,
+      personality: before.personality, pomodoroFocusMinutes: before.pomodoroFocusMinutes,
+      pomodoroBreakMinutes: before.pomodoroBreakMinutes, pomodoroAutoNext: before.pomodoroAutoNext,
+      breakReminderEnabled: before.breakReminderEnabled, breakReminderMinutes: before.breakReminderMinutes,
+    });
+    settings.close();
+    hideBubble();
+
+    const played = (view: PetView, cue: string) => view.companion.played[cue] ?? 0;
+    const checks = {
+      startedFromPage: started.phase === 'focus' && started.total === 5 * MIN && started.page === 'companion' &&
+        started.focusInput === '5' && started.pill === '专注中' && started.primary === '暂停计时' && started.resetEnabled &&
+        started.time === started.label && started.status.includes('番茄钟已开始'),
+      catSettlesDown: focusView.companion.focus === true && played(focusView, 'focus-start') === 1 && !focusView.moving,
+      startLineSaid: said(startBubble, '专注', startLines),
+      tooltipCounts: tooltipFocus.includes('番茄钟：专注中'),
+      pageCountsDown: Math.abs(seconds(live.time) - seconds(live.label)) <= 1 && seconds(live.label) < 5 * MIN,
+      pausedFromPage: paused.paused === true && paused.primary === '继续计时' && paused.pill.includes('已暂停') &&
+        pausedView.companion.focus === false && tooltipPaused.includes('已暂停'),
+      resumedFromMenu: resumed && primaryAfterResume === '暂停计时',
+      wokeToStretch: asleep && atBreak.phase === 'break' && atBreak.completed === 1 && played(endView, 'focus-end') === 1 &&
+        !endView.companion.focus && endAnims.indexOf('wakeUp') >= 0 &&
+        endAnims.indexOf('stretch') > endAnims.indexOf('wakeUp') && said(endBubble, '番茄钟', endLines),
+      breakEndsSoftly: atIdle.phase === 'idle' && played(breakView, 'break-end') === 1 && breakAnims.includes('greet') &&
+        said(breakBubble, '番茄钟', breakLines) && !tooltipIdle.includes('番茄钟：'),
+      autoNext: intoBreak.phase === 'break' && nextRound.phase === 'focus' && nextRound.completed === 2 &&
+        played(nextView, 'next-round') === 1,
+      resetFromPage: reset.phase === 'idle' && reset.autonext === false,
+      reminderArmed: armed.enabled && armed.intervalMs === 10 * MIN && armed.remainingLabel === '10:00' &&
+        reminderPill.includes('每 10 分钟'),
+      sitReminder: played(sitView, 'sit-break') === 1 && sitAnims.includes('stretch') && sitBubble.label === '久坐提醒',
+      waterReminder: played(waterView, 'water-break') === 1 && waterAnims.includes('greet') && waterBubble.label === '喝水提醒',
+      reminderWaits: deferredCue === 'sit-break' && played(hiddenView, 'sit-break') === 1 && played(shownView, 'sit-break') === 2,
+      reminderSkipped: expiredCue === null && played(skippedView, 'water-break') === 1,
+      lockStopsClock: beforeLock === '4:00' && whileLocked === '4:00' && afterUnlock === '3:00',
+      menuCounts: menuStatus.startsWith('番茄钟：专注中'),
+    };
+    return {
+      companionCheck: {
+        ...checks,
+        started, live, paused, tooltipFocus, tooltipPaused, tooltipIdle,
+        cues: {
+          start: { focus: focusView.companion.focus, bubble: startBubble, pool: startLines },
+          focusEnd: { asleep, phase: atBreak.phase, completed: atBreak.completed, anims: endAnims, bubble: endBubble, pool: endLines },
+          breakEnd: { phase: atIdle.phase, anims: breakAnims, bubble: breakBubble, pool: breakLines },
+          nextRound: { intoBreak: intoBreak.phase, phase: nextRound.phase, completed: nextRound.completed },
+          sit: { anims: sitAnims, label: sitBubble.label },
+          water: { anims: waterAnims, label: waterBubble.label },
+        },
+        reminder: { armed, pill: reminderPill, deferredCue, expiredCue, played: shownView.companion.played },
+        clock: { beforeLock, whileLocked, afterUnlock, menuStatus },
+        ok: Object.values(checks).every(Boolean),
+      },
+    };
   }
 
   if (TEST_PROBE === 'settings') {

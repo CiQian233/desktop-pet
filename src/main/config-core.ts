@@ -8,10 +8,11 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { PetConfig } from '../shared/pet-config';
+import type { PetConfig, PetCoat } from '../shared/pet-config';
 
 export type {
   NaturalFrequency,
+  PetCoat,
   PetConfig,
   PetMode,
   PetPersonality,
@@ -23,6 +24,25 @@ export type {
 export const CURRENT_CONFIG_VERSION = 1;
 /** the pet's name is shown in the bubble header; longer input is cut to this */
 export const PET_NAME_MAX_LENGTH = 12;
+
+/** every coat the renderer knows how to paint, in menu order */
+export const PET_COATS: readonly PetCoat[] = ['calico', 'ginger', 'tuxedo', 'blue', 'siamese', 'black'];
+/** coat names for the tray and context menus (the settings page has its own copy) */
+export const COAT_LABELS: Record<PetCoat, string> = {
+  calico: '三花',
+  ginger: '橘猫',
+  tuxedo: '奶牛',
+  blue: '蓝猫',
+  siamese: '暹罗',
+  black: '黑猫',
+};
+
+/** inclusive bounds for the companion timers, in whole minutes */
+export const POMODORO_FOCUS_RANGE = { min: 5, max: 90 } as const;
+export const POMODORO_BREAK_RANGE = { min: 1, max: 30 } as const;
+export const BREAK_REMINDER_RANGE = { min: 10, max: 180 } as const;
+/** the intervals the settings page offers as one-tap choices */
+export const BREAK_REMINDER_PRESETS: readonly number[] = [30, 45, 60];
 
 export const DEFAULT_CONFIG: PetConfig = {
   configVersion: CURRENT_CONFIG_VERSION,
@@ -44,6 +64,13 @@ export const DEFAULT_CONFIG: PetConfig = {
   naturalEnabled: true,
   naturalFrequency: 'low',
   settingsTheme: 'warm',
+  coat: 'calico',
+  autoHideFullscreen: true,
+  pomodoroFocusMinutes: 25,
+  pomodoroBreakMinutes: 5,
+  pomodoroAutoNext: false,
+  breakReminderEnabled: false,
+  breakReminderMinutes: 45,
 };
 
 const CONFIG_MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
@@ -103,7 +130,31 @@ export function coerceConfig(raw: unknown): PetConfig {
   if (r.settingsTheme === 'warm' || r.settingsTheme === 'pixel') {
     out.settingsTheme = r.settingsTheme;
   }
+  // v1.1 fields. A v1.0 file simply has none of them, so every one of them
+  // takes its default here and the rest of the user's settings carry over.
+  if (isPetCoat(r.coat)) out.coat = r.coat;
+  if (typeof r.autoHideFullscreen === 'boolean') out.autoHideFullscreen = r.autoHideFullscreen;
+  if (isBoundedInteger(r.pomodoroFocusMinutes, POMODORO_FOCUS_RANGE)) {
+    out.pomodoroFocusMinutes = r.pomodoroFocusMinutes;
+  }
+  if (isBoundedInteger(r.pomodoroBreakMinutes, POMODORO_BREAK_RANGE)) {
+    out.pomodoroBreakMinutes = r.pomodoroBreakMinutes;
+  }
+  if (typeof r.pomodoroAutoNext === 'boolean') out.pomodoroAutoNext = r.pomodoroAutoNext;
+  if (typeof r.breakReminderEnabled === 'boolean') out.breakReminderEnabled = r.breakReminderEnabled;
+  if (isBoundedInteger(r.breakReminderMinutes, BREAK_REMINDER_RANGE)) {
+    out.breakReminderMinutes = r.breakReminderMinutes;
+  }
   return out;
+}
+
+function isPetCoat(value: unknown): value is PetCoat {
+  return typeof value === 'string' && (PET_COATS as readonly string[]).includes(value);
+}
+
+/** a whole number of minutes inside [range.min, range.max]; anything else is rejected */
+function isBoundedInteger(value: unknown, range: { min: number; max: number }): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max;
 }
 
 export interface ConfigLoadResult {

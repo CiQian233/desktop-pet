@@ -556,6 +556,7 @@ input:focus-visible {
 }
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -567,11 +568,6 @@ input:focus-visible {
   gap: 7px;
   font-size: 14.5px;
   font-weight: 800;
-}
-.head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .card-dot {
@@ -984,7 +980,149 @@ input:focus-visible {
 .theme-option.active .theme-check { display: inline-block; }
 
 /* ==========================================================================
-   Sound, Performance, Plugins & About Pages
+   Cat Coat Cards (each card is the same seated frame under its own coat)
+   ========================================================================== */
+
+.coat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.coat-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 2px 8px;
+  background: var(--pose-bg);
+  border: var(--pose-border);
+  border-radius: var(--pose-radius);
+  box-shadow: var(--pose-shadow);
+  transition: transform 110ms ease, background-color 110ms ease;
+}
+.coat-option:hover { background: var(--pose-hover); transform: translateY(-2px); }
+.coat-option.active { background: var(--accent-soft); transform: none; }
+/* the outline sits inside the box, so picking a coat never shifts the row */
+.coat-option.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root[data-theme="pixel"] .coat-option.active { outline-color: #2a221d; }
+.coat-art {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 68px;
+}
+.coat-art img {
+  width: 76px;
+  height: 68px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.coat-name {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.coat-option.active .coat-name::after {
+  content: " ✓";
+  color: var(--accent-strong);
+}
+.coat-swatches {
+  display: inline-flex;
+  gap: 3px;
+  margin-top: 5px;
+}
+.coat-swatches i {
+  display: block;
+  width: 14px;
+  height: 6px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(44, 37, 32, 0.16);
+}
+:root[data-theme="pixel"] .coat-swatches i {
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1.5px #2a221d;
+}
+
+/* ==========================================================================
+   Pomodoro + Reminders
+   ========================================================================== */
+
+.pill-focus {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.pomodoro-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 14px;
+  margin-bottom: 2px;
+  background: var(--card-warm);
+  border: var(--pose-border);
+  border-radius: var(--pose-radius);
+}
+.pomodoro-clock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pomodoro-clock strong {
+  font-size: 30px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.pomodoro-clock strong.is-paused { color: var(--ink-muted); }
+.pomodoro-clock span {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.pomodoro-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+#pomodoro-primary {
+  min-width: 92px;
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: #fffdf8;
+}
+#pomodoro-primary:hover:not(:disabled) { background: var(--accent-strong); }
+:root[data-theme="pixel"] #pomodoro-primary {
+  border-color: #2a221d;
+  box-shadow: 2px 2px 0 #14100d;
+}
+
+.duration-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 7px;
+}
+/* a label with a second line under it needs a little more room than a plain switch row */
+.duration-field { padding-block: 6px; }
+[data-page="companion"] .card { padding: 13px 16px; }
+[data-page="companion"] .card-head { margin-bottom: 6px; }
+[data-page="companion"] .pose-tip { margin-top: 6px; }
+.num-input {
+  width: 64px;
+  padding: 5px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Sound, Performance & About Pages
    ========================================================================== */
 
 .hero-note-card {
@@ -1027,33 +1165,6 @@ input:focus-visible {
 .perf-tile strong { display: block; font-size: 17px; font-weight: 800; color: var(--ink); }
 .perf-tile.accent strong { color: var(--accent-strong); }
 .perf-tile span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--ink-muted); }
-
-.plugin-list { display: grid; gap: 8px; }
-.plugin-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 13px;
-  background: var(--card-warm);
-  border: var(--pose-border);
-  border-radius: var(--pose-radius);
-}
-.plugin-row small { color: var(--ink-muted); }
-.plugin-empty {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  background: var(--card-warm);
-  border: var(--pose-border);
-  border-radius: var(--pose-radius);
-  color: var(--ink-soft);
-}
-.plugin-empty img {
-  width: 76px;
-  height: 68px;
-  image-rendering: pixelated;
-}
 
 .about-card {
   display: flex;
@@ -1141,4 +1252,9 @@ footer {
   .content-header,
   .pages,
   footer { padding-inline: 18px; }
+  /* six cards need 80px each: three per row keeps every frame at its native size */
+  .coat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pomodoro-stage { flex-wrap: wrap; }
+  .duration-field { flex-wrap: wrap; }
+  .duration-control { justify-content: flex-start; }
 }

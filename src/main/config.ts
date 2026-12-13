@@ -9,8 +9,17 @@ import {
   type PetConfig,
 } from './config-core';
 
-export type { PetConfig, PetMode, PetScale, RoamSpeed, PetPersonality, NaturalFrequency, SettingsTheme } from './config-core';
-export { PET_NAME_MAX_LENGTH } from './config-core';
+export type {
+  PetCoat,
+  PetConfig,
+  PetMode,
+  PetScale,
+  RoamSpeed,
+  PetPersonality,
+  NaturalFrequency,
+  SettingsTheme,
+} from './config-core';
+export { PET_NAME_MAX_LENGTH, PET_COATS, COAT_LABELS } from './config-core';
 
 function configPath(): string {
   return join(app.getPath('userData'), 'pet-config.json');

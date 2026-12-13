@@ -4,7 +4,7 @@
  *   dist/renderer/renderer/sprites/   frames + pet.json
  *       -> sibling of index.html, so the renderer fetches them with a plain
  *          relative URL that also works inside the packaged asar
- *   assets/                           tray icon + future plugin/tray art
+ *   assets/                           tray icon + app art
  *
  * Idempotent; run before tsc (see package.json "build").
  */
@@ -139,18 +139,6 @@ await step('assets/tray.png presence', async () => {
 await step('build/icon.ico presence', async () => {
   const p = join(ROOT, 'build', 'icon.ico');
   if (!existsSync(p)) throw new Error('missing build/icon.ico -- run: python tools/make_icons.py');
-});
-
-await step('plugins/ default dir', async () => {
-  await mkdir(join(ROOT, 'plugins'), { recursive: true });
-  const readme = join(ROOT, 'plugins', 'README.md');
-  if (!existsSync(readme)) {
-    await writeFile(
-      readme,
-      '# 插件目录\n\n每个功能计划使用一个子文件夹。外部插件宿主尚未启用，不会加载或执行目录中的代码；架构规划见 PLAN.md §3。\n',
-      'utf8',
-    );
-  }
 });
 
 if (problems.length) {

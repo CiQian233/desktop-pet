@@ -21,7 +21,7 @@
 
       <button id="pet-stage-btn" class="pet-stage" type="button" title="点击摸摸猫咪">
         <div class="stage-canvas">
-          <img id="stage-sprite" src="../renderer/sprites/frames/sit_0.png" alt="三花猫预览">
+          <img id="stage-sprite" src="../renderer/sprites/frames/sit_0.png" data-sprite="frames/sit_0.png" alt="猫咪预览">
         </div>
         <div class="stage-meta">
           <span class="stage-name">
@@ -53,10 +53,10 @@
           <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="7" y="1" width="4" height="2"/><rect x="5" y="3" width="4" height="4"/><rect x="3" y="7" width="9" height="2"/><rect x="7" y="9" width="4" height="3"/><rect x="5" y="12" width="3" height="3"/></svg>
           <span>性能</span>
         </button>
-        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="plugins">
-          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><rect x="4" y="6" width="16" height="12" rx="3"/></svg>
-          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="10"/><rect x="6" y="2" width="4" height="2"/><rect x="5" y="7" width="2" height="2" class="ico-cut"/><rect x="9" y="7" width="2" height="2" class="ico-cut"/></svg>
-          <span>插件</span>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="companion">
+          <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>
+          <svg class="ico ico-pixel" viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="1" width="4" height="1"/><rect x="5" y="2" width="3" height="2"/><rect x="3" y="4" width="10" height="9"/><rect x="5" y="13" width="6" height="2"/><rect x="7" y="6" width="2" height="4" class="ico-cut"/><rect x="9" y="8" width="2" height="2" class="ico-cut"/></svg>
+          <span>专注与提醒</span>
         </button>
         <button class="tab" type="button" role="tab" aria-selected="false" data-tab="appearance">
           <svg class="ico ico-warm" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -199,31 +199,31 @@
             </div>
             <div class="natural-preview" aria-label="自然动作预览">
               <button class="pose-card" type="button" data-natural-preview="stretch" data-peak-frame="stretch_5.png">
-                <img src="../renderer/sprites/frames/stretch_5.png" alt="">
+                <img data-sprite="frames/stretch_5.png" src="../renderer/sprites/frames/stretch_5.png" alt="">
                 <span>伸懒腰</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="groom" data-peak-frame="groom_3.png">
-                <img src="../renderer/sprites/frames/groom_3.png" alt="">
+                <img data-sprite="frames/groom_3.png" src="../renderer/sprites/frames/groom_3.png" alt="">
                 <span>舔毛</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="scratch" data-peak-frame="scratch_1.png">
-                <img src="../renderer/sprites/frames/scratch_1.png" alt="">
+                <img data-sprite="frames/scratch_1.png" src="../renderer/sprites/frames/scratch_1.png" alt="">
                 <span>磨爪</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="lieDown" data-peak-frame="lieDown_4.png">
-                <img src="../renderer/sprites/frames/lieDown_4.png" alt="">
+                <img data-sprite="frames/lieDown_4.png" src="../renderer/sprites/frames/lieDown_4.png" alt="">
                 <span>趴下</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="roll" data-peak-frame="roll_6.png">
-                <img src="../renderer/sprites/frames/roll_6.png" alt="">
+                <img data-sprite="frames/roll_6.png" src="../renderer/sprites/frames/roll_6.png" alt="">
                 <span>翻肚</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="greet" data-peak-frame="greet_3.png">
-                <img src="../renderer/sprites/frames/greet_3.png" alt="">
+                <img data-sprite="frames/greet_3.png" src="../renderer/sprites/frames/greet_3.png" alt="">
                 <span>迎接</span>
               </button>
               <button class="pose-card" type="button" data-natural-preview="wakeUp" data-peak-frame="wakeUp_6.png">
-                <img src="../renderer/sprites/frames/wakeUp_6.png" alt="">
+                <img data-sprite="frames/wakeUp_6.png" src="../renderer/sprites/frames/wakeUp_6.png" alt="">
                 <span>叫醒</span>
               </button>
             </div>
@@ -235,7 +235,7 @@
         <section class="page" data-page="sound">
           <div class="card hero-note-card">
             <div class="hero-note-art">
-              <img src="../renderer/sprites/frames/sleep_0.png" alt="">
+              <img data-sprite="frames/sleep_0.png" src="../renderer/sprites/frames/sleep_0.png" alt="">
             </div>
             <div class="hero-note-body">
               <span class="badge-soft">静默陪伴模式</span>
@@ -261,15 +261,21 @@
             <div class="card">
               <div class="card-head">
                 <h2><i class="card-dot" aria-hidden="true"></i>可见性与休眠</h2>
+                <span id="fullscreen-state-pill" class="pill pill-good" hidden>全屏应用运行中 · 已自动隐藏</span>
               </div>
               <div class="field">
                 <span>隐藏桌宠<small>临时收起猫咪，不改写保存的暂停设置</small></span>
                 <button id="toggle-hidden" class="secondary" type="button">隐藏桌宠</button>
               </div>
+              <label class="field">
+                <span>全屏应用自动隐藏<small>全屏窗口位于桌宠所在显示器时临时隐藏；多屏看副屏不误伤</small></span>
+                <input id="setting-autohide" class="switch-input" type="checkbox" role="switch" aria-describedby="autohide-note">
+              </label>
               <div class="field">
                 <span>锁屏与系统休眠<small>自动停止运动循环，恢复后平滑续接</small></span>
                 <span class="pill pill-good">始终启用</span>
               </div>
+              <p id="autohide-note" class="pose-tip">由一个隐藏的常驻辅助进程约每 2 秒看一次前台窗口；关闭开关、隐藏桌宠、锁屏或休眠时停止检测，退出应用时随之清理。</p>
             </div>
 
             <div id="bubble-settings" class="card">
@@ -320,23 +326,136 @@
           </div>
         </section>
 
-        <!-- 5. 插件 -->
-        <section class="page" data-page="plugins">
+        <!-- 5. 专注与提醒 -->
+        <section class="page" data-page="companion">
           <div class="card">
             <div class="card-head">
-              <h2><i class="card-dot ink" aria-hidden="true"></i>本地插件目录</h2>
-              <div class="head-right">
-                <span class="pill">只读扫描 · 宿主未启用</span>
-                <button id="open-plugins" class="secondary" type="button">打开目录</button>
+              <h2><i class="card-dot blush" aria-hidden="true"></i>番茄钟</h2>
+              <span id="pomodoro-phase-pill" class="pill">未开始</span>
+            </div>
+            <div class="pomodoro-stage">
+              <div class="pomodoro-clock">
+                <strong id="pomodoro-time" role="timer" aria-live="off">25:00</strong>
+                <span id="pomodoro-caption">专注 25 分钟 · 休息 5 分钟</span>
+              </div>
+              <div class="pomodoro-actions">
+                <button id="pomodoro-primary" class="secondary" type="button">开始专注</button>
+                <button id="pomodoro-reset" class="secondary" type="button" disabled>重置</button>
               </div>
             </div>
-            <p class="description">这里展示 <code>plugins</code> 文件夹中的子目录。外部插件宿主尚未启用，不会自动加载或执行目录中的任何代码。</p>
-            <div id="plugin-list" class="plugin-list"></div>
+            <div class="field duration-field">
+              <span><label for="setting-pomo-focus-input">专注时长</label><small>5–90 分钟，也可点常用值</small></span>
+              <div class="duration-control">
+                <select id="setting-pomo-focus" class="sr-select" tabindex="-1" aria-hidden="true">
+                  <option value="15">15</option>
+                  <option value="25">25</option>
+                  <option value="45">45</option>
+                  <option value="90">90</option>
+                </select>
+                <input id="setting-pomo-focus-input" class="text-input num-input" type="number" min="5" max="90" step="1" inputmode="numeric">
+                <div class="seg" role="radiogroup" aria-label="专注时长快捷选择">
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-focus" data-value="15">15</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-focus" data-value="25">25</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-focus" data-value="45">45</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-focus" data-value="90">90</button>
+                </div>
+              </div>
+            </div>
+            <div class="field duration-field">
+              <span><label for="setting-pomo-break-input">休息时长</label><small>1–30 分钟，也可点常用值</small></span>
+              <div class="duration-control">
+                <select id="setting-pomo-break" class="sr-select" tabindex="-1" aria-hidden="true">
+                  <option value="5">5</option>
+                  <option value="10">10</option>
+                  <option value="15">15</option>
+                  <option value="30">30</option>
+                </select>
+                <input id="setting-pomo-break-input" class="text-input num-input" type="number" min="1" max="30" step="1" inputmode="numeric">
+                <div class="seg" role="radiogroup" aria-label="休息时长快捷选择">
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-break" data-value="5">5</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-break" data-value="10">10</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-break" data-value="15">15</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-pomo-break" data-value="30">30</button>
+                </div>
+              </div>
+            </div>
+            <label class="field">
+              <span>休息结束自动开始下一轮<small>关闭时每轮休息后停下，等你再点开始</small></span>
+              <input id="setting-pomo-autonext" class="switch-input" type="checkbox" role="switch">
+            </label>
+            <p class="pose-tip">专注时猫咪会安静趴下陪着，不再随机闲聊；到点用伸懒腰和气泡提醒，不弹窗、不抢键盘焦点。托盘菜单也能开始、暂停和重置。</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2><i class="card-dot ink" aria-hidden="true"></i>久坐 / 喝水提醒</h2>
+              <span id="break-state-pill" class="pill">已关闭</span>
+            </div>
+            <label class="field">
+              <span>久坐与喝水陪伴提醒<small>久坐和喝水交替提醒，用动作与气泡呈现</small></span>
+              <input id="setting-break-enabled" class="switch-input" type="checkbox" role="switch">
+            </label>
+            <div class="field">
+              <span><label for="setting-break-minutes">提醒间隔</label><small>两次提醒之间的使用时长</small></span>
+              <div class="field-control">
+                <select id="setting-break-minutes" class="sr-select" tabindex="-1" aria-hidden="true">
+                  <option value="30">30</option>
+                  <option value="45">45</option>
+                  <option value="60">60</option>
+                </select>
+                <div class="seg" role="radiogroup" aria-label="提醒间隔">
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="30">30 分钟</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="45">45 分钟</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="60">60 分钟</button>
+                </div>
+              </div>
+            </div>
+            <p class="pose-tip">只在电脑使用中计时，锁屏或休眠自动暂停，回来后至少隔 2 分钟才会提醒；桌宠隐藏、全屏免打扰、被拖拽或暂停动作时静默顺延或跳过。</p>
           </div>
         </section>
 
         <!-- 6. 外观与风格 -->
         <section class="page" data-page="appearance">
+          <div class="card">
+            <div class="card-head">
+              <h2><i class="card-dot blush" aria-hidden="true"></i>猫咪花色</h2>
+              <span class="pill">22 色板实时重映射 · 不增加素材体积</span>
+            </div>
+            <div id="coat-grid" class="coat-grid" role="radiogroup" aria-label="猫咪花色">
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="calico">
+                <span class="coat-art"><img data-coat-art="calico" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">三花</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="ginger">
+                <span class="coat-art"><img data-coat-art="ginger" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">橘猫</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="tuxedo">
+                <span class="coat-art"><img data-coat-art="tuxedo" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">奶牛</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="blue">
+                <span class="coat-art"><img data-coat-art="blue" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">蓝猫</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="siamese">
+                <span class="coat-art"><img data-coat-art="siamese" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">暹罗</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="black">
+                <span class="coat-art"><img data-coat-art="black" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
+                <span class="coat-name">黑猫</span>
+                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
+              </button>
+            </div>
+            <p class="pose-tip">切换即时生效，桌面、侧边栏舞台与图鉴同步换色。三花是原始画稿；其余花色由 22 色板逐像素映射得到，描边、眼睛高光与胡须保持原样。</p>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <h2><i class="card-dot blush" aria-hidden="true"></i>界面风格</h2>
@@ -408,14 +527,15 @@
         <section class="page" data-page="about">
           <div class="card about-card">
             <div class="about-stage">
-              <img id="about-sprite" src="../renderer/sprites/frames/greet_3.png" alt="挥手打招呼的三花猫">
+              <img id="about-sprite" src="../renderer/sprites/frames/greet_3.png" data-sprite="frames/greet_3.png" alt="挥手打招呼的像素猫">
             </div>
             <h2>CalicoPet</h2>
             <p id="about-version" class="about-ver"></p>
-            <p class="description">一只安静的像素风三花猫。保留原生像素、低打扰交互与本机持久化配置。</p>
+            <p class="description">一只安静的像素风小猫，六款花色随心换。保留原生像素、低打扰交互与本机持久化配置。</p>
             <div class="about-pills">
               <span class="pill">76×68 原生像素</span>
               <span class="pill">14 组 / 126 帧动作</span>
+              <span class="pill">6 款花色 · 零额外素材</span>
               <span class="pill">零联网本地配置</span>
             </div>
             <button id="open-repository" class="secondary" type="button">访问 GitHub 项目</button>

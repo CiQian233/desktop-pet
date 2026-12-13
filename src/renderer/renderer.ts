@@ -1,9 +1,11 @@
 import { SpriteAtlas } from './core/atlas';
 import { Animator } from './core/animator';
+import { CoatFrames } from './core/coat-bitmap';
+import { buildColorLut, coatPalette, packRgb, remapRgba, CALICO_PALETTE, STRUCTURAL_KEYS, type PaletteKey } from './core/coats';
 import { PetController } from './core/controller';
 import { chooseDialogue, type DialogueKind, type DialogueLine } from './core/dialogue';
 import { IdleScheduler, type IdleHost, type IdleSnapshot } from './core/idle-scheduler';
-import type { FrameInfo, PetConfig } from './config-types';
+import type { CompanionCue, FrameInfo, PetConfig } from './config-types';
 
 const META_URL = 'sprites/pet.json';
 
@@ -17,6 +19,12 @@ let cfg: PetConfig;
 let atlas: SpriteAtlas;
 let anim: Animator;
 let pet: PetController;
+/**
+ * Recoloured frames for the coat in use. The calico never goes through it:
+ * its own PNGs are drawn exactly as they are, which is what keeps the default
+ * cat pixel-identical to the artwork.
+ */
+let coatFrames: CoatFrames;
 /**
  * Automated runs drive pointer events synthetically. A real cursor resting over
  * the moving window would otherwise inject trusted pointermove events into the
@@ -177,7 +185,44 @@ interface PetDiagnostics {
   wander?: Record<string, unknown>;
   dialogue?: { shown: number; lastKind: string; lastPeriod: string; randomScheduled: boolean; enabled: boolean; randomEnabled: boolean };
   natural?: { played: number; last: string; randomScheduled: boolean; enabled: boolean; frequency: string };
+  /** the coat on screen, and how many recoloured frames it has needed */
+  coat: { current: string; framesBuilt: number };
+  /** the focus session and the cues acted out so far */
+  companion: { focus: boolean; played: Record<string, number>; last: string; queued: string[] };
 }
+/** result of the test-only coat audit: the cat on screen against an independent recolour */
+interface CoatAudit {
+  coat: string;
+  frame: string;
+  facing: number;
+  scale: number;
+  nativeWidth: number;
+  nativeHeight: number;
+  /** pixels on the real canvas that differ from the independently recoloured frame */
+  mismatchedPixels: number;
+  stalePixels: number;
+  missingPixels: number;
+  changedPixels: number;
+  /** source pixels the coat recoloured (0 for the calico) */
+  recolouredPixels: number;
+  alphaValues: number[];
+  /** opaque colours on the real canvas that the coat's palette does not contain */
+  unexpectedColors: number[];
+  /** opaque colours in the source frame */
+  sourceColours: number[];
+  /** outline pixels of the source that are no longer outline pixels */
+  outlineChanged: number;
+  /** pupil, highlight, whisker, shadow, nose or ear pixels that changed colour */
+  structuralChanged: number;
+  /** source fur colours the lookup did not know (they would have stayed calico) */
+  unmappedColours: number[];
+  /** the current coat is drawn from the untouched source image */
+  passthrough: boolean;
+  /** recoloured frames built since boot (0 while only the calico has been shown) */
+  framesBuilt: number;
+  ok: boolean;
+}
+
 declare global {
   interface Window {
     __petDiag?: PetDiagnostics;
@@ -190,16 +235,20 @@ declare global {
       info(): unknown;
       /** the artwork currently on screen, for pixel-level probes (e.g. facing) */
       currentFrame(): HTMLImageElement;
-      /** compare the real backing store with a freshly rendered copy of this exact frame */
-      pixelAudit(): {
-        stalePixels: number;
-        missingPixels: number;
-        changedPixels: number;
-        mismatchedPixels: number;
-        expectedDataUrl: string;
-      };
+      /** the current frame in the current coat, compared with an independently recoloured copy */
+  pixelAudit(): {
+    stalePixels: number;
+    missingPixels: number;
+    changedPixels: number;
+    mismatchedPixels: number;
+    expectedDataUrl: string;
+  };
       /** config bridge, so a probe can freeze the animation while measuring */
       patch(part: Record<string, unknown>): Promise<unknown>;
+      /** compare the real backing store with the current frame in the current coat */
+      coatAudit(): CoatAudit;
+      /** the focus session and the cues acted out so far */
+      companionState(): { focus: boolean; played: Record<string, number>; last: string; queued: string[] };
       /** this work area's home corner (bottom-right), in work-area coordinates */
       home(): { x: number; y: number };
       /** raw animation channel, for diagnosing held/transient poses */
@@ -234,6 +283,7 @@ async function boot(): Promise<void> {
   // position live in the same space. Only drawing and hit testing convert to
   // window-local coordinates (world - windowRect).
   pet = new PetController(atlas, anim, { ...workArea }, cfg.scale, cfg.mode, cfg.roamSpeed);
+  coatFrames = new CoatFrames(atlas.width, atlas.height);
   // NOTE: pet.restore() clamps against the controller's area, which is the work
   // area in the SAME (world) space as cfg.x / cfg.y -- so pass them through
   // unscaled. Mixing in window-local coordinates here caused the pet to be
@@ -260,6 +310,7 @@ async function boot(): Promise<void> {
   idle = new IdleScheduler(idleHost, { testMode, fastIdle });
   idle.start(cfg);
   idle.setRunning(!cfg.paused && activityActive);
+  if (frame.focusActive) setFocus(true);
   if (!testMode || frame.forceGreet) {
     if (atlas.anims.has('greet')) playNatural('greet');
     if (!testMode) window.setTimeout(() => showDialogue('startup'), 1400);
@@ -411,6 +462,88 @@ function playNatural(key: string): boolean {
   naturalStats.last = key;
   wakeLoop();
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Companion timers: focus sessions and reminders
+//
+// The main process decides WHEN (companion-core.ts); this section is the
+// performance. A focus session keeps the cat still and quiet, and each cue is
+// a natural action plus one line in the cat's own voice. Nothing here opens a
+// window or takes focus: the reminder is the cat stretching and its bubble.
+// ---------------------------------------------------------------------------
+
+/** true while a focus session runs and its timer is not paused */
+let focusActive = false;
+const cueStats = { played: {} as Record<string, number>, last: '' };
+/** natural actions a cue asked for, waiting for the animator to be free */
+const cueQueue: string[] = [];
+/** a queued animation that could not start by then is dropped: late is worse than never */
+let cueQueueExpiresAt = 0;
+const CUE_QUEUE_TTL_MS = 15_000;
+
+/** what each cue looks like, given whether the cat is dozing */
+const CUE_ANIMS: Record<CompanionCue, (dozing: boolean) => string[]> = {
+  // the cat tucks itself down and is left in peace
+  'focus-start': (dozing) => (dozing ? [] : ['lieDown']),
+  // woken, then a good stretch: time to get up
+  'focus-end': (dozing) => (dozing ? ['wakeUp', 'stretch'] : ['stretch']),
+  'break-end': () => ['greet'],
+  'next-round': () => ['greet'],
+  'sit-break': (dozing) => (dozing ? ['wakeUp', 'stretch'] : ['stretch']),
+  'water-break': (dozing) => (dozing ? ['wakeUp', 'greet'] : ['greet']),
+};
+
+function isCompanionCue(value: unknown): value is CompanionCue {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(CUE_ANIMS, value);
+}
+
+function setFocus(on: boolean): void {
+  if (focusActive === on) return;
+  focusActive = on;
+  idle.setFocus(on);
+  // no more legs and no more chasing until the session ends
+  if (on) pet.settle();
+  wakeLoop(true);
+  publishDiagnostics();
+}
+
+/** Act a cue out: queue its animation and say its line in the cat's own voice. */
+function performCue(cue: CompanionCue): boolean {
+  if (!isCompanionCue(cue)) return false;
+  const dozing = anim.ch.base === 'sleep';
+  cueQueue.length = 0;
+  cueQueue.push(...CUE_ANIMS[cue](dozing).filter((key) => atlas.anims.has(key)));
+  cueQueueExpiresAt = performance.now() + CUE_QUEUE_TTL_MS;
+  cueStats.played[cue] = (cueStats.played[cue] ?? 0) + 1;
+  cueStats.last = cue;
+  // something happened: the cat does not doze off again the moment it is done
+  idle.noteInteraction();
+  idle.noteCompanionCue();
+  showDialogue(cue);
+  pumpCueQueue();
+  wakeLoop(true);
+  publishDiagnostics();
+  return true;
+}
+
+/** start the next queued animation as soon as the cat has its paws free */
+function pumpCueQueue(): void {
+  if (cueQueue.length === 0) return;
+  if (performance.now() > cueQueueExpiresAt) {
+    cueQueue.length = 0;
+    return;
+  }
+  // never yank a pose the user is holding, and let what is on screen finish
+  if (dragging || anim.isHeld) return;
+  if (anim.isTransient && anim.ch.override !== 'blink') return;
+  const key = cueQueue.shift();
+  if (key) playNatural(key);
+}
+
+/** diagnostics: the focus state and the cues acted out so far */
+function companionDiag(): { focus: boolean; played: Record<string, number>; last: string; queued: string[] } {
+  return { focus: focusActive, played: { ...cueStats.played }, last: cueStats.last, queued: [...cueQueue] };
 }
 
 /** diagnostics: the natural-action counters plus the current schedule */
@@ -587,6 +720,13 @@ function wireIpc(): void {
   });
 
   window.pet.onPat(receiveTrayPat);
+
+  // The main process owns the pomodoro clock; it only tells this page which
+  // phase it is in, and hands over a cue when one is due.
+  window.pet.onCompanion((state) => setFocus(state.phase === 'focus' && !state.paused));
+  window.pet.onCue((cue) => {
+    performCue(cue);
+  });
 }
 
 /** pet position (world) at the last successful report */
@@ -685,6 +825,8 @@ function beginDrag(x: number, y: number): boolean {
   pet.startDrag();
   noteAnimTransition('beginDrag');
   inputStats.dragStarts++;
+  // a reminder must not pull a pose while the cat is being carried
+  window.pet.setHeld(true);
   if (canvas.setPointerCapture && pointerId !== null) {
     // Capture keeps move/up events coming even when the pointer outruns the
     // small pet window. Without it a fast drag leaves `dragging` stuck true and
@@ -721,6 +863,7 @@ function finishDrag(allowPat = true): void {
   pointerId = null;
   canvas.style.cursor = 'grab';
   pet.endDrag();
+  window.pet.setHeld(false);
   // Send the final position immediately. The scheduler may have been idle when
   // a hook-driven drag happened, and waiting for its next tick left the native
   // window hundreds of pixels behind the dropped cat.
@@ -775,6 +918,8 @@ function installTestHook(): void {
     hitTest,
     currentFrame: () => anim.currentFrame(),
     pixelAudit,
+    coatAudit,
+    companionState: companionDiag,
     patch: (part: Record<string, unknown>) => window.pet.patch(part),
     say: (kind: DialogueKind, hour?: number) => showDialogue(kind, hour),
     dialogueSample: (kind: DialogueKind, hour: number) => chooseDialogue(cfg, kind, new Date(2026, 0, 1, hour)),
@@ -1094,8 +1239,9 @@ function loop(now: number): void {
       pointer: track,
       roamSpeed: cfg.roamSpeed,
       // A reaction or natural action is playing: the controller holds its next
-      // step until it ends, so the cat never travels under another pose.
-      animBusy: anim.isTransient && !anim.isHeld && anim.ch.override !== 'blink',
+      // step until it ends, so the cat never travels under another pose. A
+      // focus session holds it for as long as the session lasts.
+      animBusy: focusActive || (anim.isTransient && !anim.isHeld && anim.ch.override !== 'blink'),
     });
   } catch (err) {
     console.error('[pet] controller update failed:', err);
@@ -1127,17 +1273,20 @@ function loop(now: number): void {
   anim.update(rawDt, cfg.paused);       // frozen while paused, so the frame holds
   noteAnimTransition();
 
-  const local = localAnchor();
-  const frame = anim.currentFrame();
-  // The mask lives in SPRITE-LOCAL space, so only the frame, the facing (the
-  // mirroring) and the scale can change its content. Position is deliberately
-  // NOT part of the key: it changes every frame while the pet walks or is
-  // dragged, and rebuilding meant a full getImageData readback per frame.
-  const key = `${frame.src}|${pet.facing}|${pet.scale}`;
+  const frameImage = anim.currentFrame();
+  // The mask lives in SPRITE-LOCAL space, so only the frame, the coat (its
+  // colours), the facing (the mirroring) and the scale can change its content.
+  // Position is deliberately NOT part of the key: it changes every frame while
+  // the pet walks or is dragged, and rebuilding meant a full getImageData
+  // readback per frame.
+  const key = `${frameImage.src}|${cfg.coat}|${pet.facing}|${pet.scale}`;
   if (key !== maskKey) {
-    buildMask(frame, pet.facing > 0, key);
+    const alphaKey = `${frameImage.src}|${pet.facing}|${pet.scale}`;
+    buildMask(coatFrames.for(frameImage, cfg.coat), pet.facing > 0, alphaKey);
     maskKey = key;
   }
+  // a queued reminder animation starts as soon as the animator is free
+  pumpCueQueue();
 
   // keep the window glued to the pet: this is what makes clicks land on the cat
   reportPosition();
@@ -1146,11 +1295,13 @@ function loop(now: number): void {
   // different DPI scaling factor or the user changed display scaling live.
   syncCanvasDpr();
 
-  // Repaint only when something draw() consumes actually changed: the frame,
-  // its placement, the facing/scale (in `key`), the breath phase, the squash
-  // decay, or the device pixel ratio. A sitting or PAUSED pet changes none of
-  // these, so its canvas keeps its last pixels instead of being cleared and
-  // redrawn 60 times a second -- that full-rate redraw was pure idle cost.
+  // Repaint only when something draw() consumes actually changed: the frame
+  // (and its coat, in `key`), its placement, the facing/scale, the breath
+  // phase, the squash decay, or the device pixel ratio. A sitting or PAUSED pet
+  // changes none of these, so its canvas keeps its last pixels instead of being
+  // cleared and redrawn 60 times a second -- that full-rate redraw was pure
+  // idle cost. A coat switch changes `key`, so even a paused cat is repainted.
+  const local = localAnchor();
   const drawKey =
     `${key}|${Math.round(local.x)}|${Math.round(local.y)}` +
     `|${breathing ? 1 : 0}|${Math.round(pet.squashFactor * 1000)}|${lastDpr}`;
@@ -1177,12 +1328,17 @@ function loop(now: number): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Rasterise the current frame once per (frame, facing, scale) and remember
- * which cells hold a visible pixel, so clicks only "land" on the cat's body.
- * Cells are in sprite-local space. `flip` mirrors the artwork, which is drawn
- * facing LEFT, so it is true whenever the cat faces right.
+ * Rasterise the current frame once per (frame, coat, facing, scale) and
+ * remember which cells hold a visible pixel, so clicks only "land" on the
+ * cat's body. Cells are in sprite-local space. `flip` mirrors the artwork,
+ * which is drawn facing LEFT, so it is true whenever the cat faces right.
+ *
+ * `source` is the frame's image, or its recoloured copy for the current coat.
+ * A coat changes colours only, never alpha, so the mask is the same for every
+ * coat; the coat is still part of the cache key so a switch can never draw one
+ * coat's mask with another's pixels.
  */
-function buildMask(img: HTMLImageElement, flip: boolean, key: string): void {
+function buildMask(img: CanvasImageSource, flip: boolean, key: string): void {
   const w = pet.spriteW;
   const h = pet.spriteH;
   // size in CSS pixels on purpose: hitTest converts the pointer into CSS-pixel
@@ -1384,6 +1540,143 @@ function pixelAudit(): {
   return { stalePixels, missingPixels, changedPixels, mismatchedPixels, expectedDataUrl: referenceCanvas.toDataURL('image/png') };
 }
 
+/**
+ * Test-only proof that what is on screen is the current frame with exactly the
+ * current coat's colours and nothing else.
+ *
+ * The expected image is built here from the source frame with the palette
+ * lookup applied directly -- independently of the frame cache the loop draws
+ * from -- and then put through the same scale-and-mirror as a real frame. For
+ * the calico the lookup is empty, so this also proves the default cat is the
+ * untouched artwork.
+ */
+function coatAudit(): CoatAudit {
+  // make sure the canvas holds the frame the animator is on right now
+  lastDrawKey = '';
+  loop(performance.now());
+
+  const source = anim.currentFrame();
+  const w = atlas.width;
+  const h = atlas.height;
+  const native = document.createElement('canvas');
+  native.width = w;
+  native.height = h;
+  const nctx = native.getContext('2d', { willReadFrequently: true })!;
+  nctx.imageSmoothingEnabled = false;
+  nctx.drawImage(source, 0, 0);
+  const origin = nctx.getImageData(0, 0, w, h).data;
+
+  // what the coat should turn the source frame into
+  const expectedData = new Uint8ClampedArray(origin);
+  const lut = buildColorLut(cfg.coat);
+  const recolouredPixels = remapRgba(expectedData, lut);
+  const outline = packRgb(CALICO_PALETTE.L[0], CALICO_PALETTE.L[1], CALICO_PALETTE.L[2]);
+  const structural = new Set<number>();
+  const known = new Set<number>();
+  for (const key of Object.keys(CALICO_PALETTE) as PaletteKey[]) {
+    const [r, g, b] = CALICO_PALETTE[key];
+    known.add(packRgb(r, g, b));
+    if (STRUCTURAL_KEYS.includes(key)) structural.add(packRgb(r, g, b));
+  }
+  const palette = new Set<number>();
+  for (const key of Object.keys(CALICO_PALETTE) as PaletteKey[]) {
+    const [r, g, b] = coatPalette(cfg.coat)[key];
+    palette.add(packRgb(r, g, b));
+  }
+
+  const sourceColours = new Set<number>();
+  const unmappedColours = new Set<number>();
+  let outlineChanged = 0;
+  let structuralChanged = 0;
+  for (let i = 0; i < origin.length; i += 4) {
+    if (origin[i + 3] === 0) continue;
+    const before = packRgb(origin[i], origin[i + 1], origin[i + 2]);
+    const after = packRgb(expectedData[i], expectedData[i + 1], expectedData[i + 2]);
+    sourceColours.add(before);
+    // a colour outside the 22 is unknown to every lookup and would stay as it is
+    // (a palette colour a coat simply keeps is not a gap: the tuxedo keeps its white)
+    if (!known.has(before)) unmappedColours.add(before);
+    if (before === outline && after !== outline) outlineChanged++;
+    if (structural.has(before) && after !== before) structuralChanged++;
+  }
+
+  // the same scale-and-mirror the loop applies, then the same placement
+  const expectedNative = document.createElement('canvas');
+  expectedNative.width = w;
+  expectedNative.height = h;
+  expectedNative.getContext('2d')!.putImageData(new ImageData(expectedData, w, h), 0, 0);
+  const scaled = document.createElement('canvas');
+  scaled.width = pet.spriteW;
+  scaled.height = pet.spriteH;
+  const sctx = scaled.getContext('2d', { willReadFrequently: true })!;
+  sctx.imageSmoothingEnabled = false;
+  if (pet.facing > 0) {
+    sctx.save();
+    sctx.translate(scaled.width, 0);
+    sctx.scale(-1, 1);
+    sctx.drawImage(expectedNative, 0, 0, scaled.width, scaled.height);
+    sctx.restore();
+  } else {
+    sctx.drawImage(expectedNative, 0, 0, scaled.width, scaled.height);
+  }
+  const rect = deviceDrawRect();
+  const board = document.createElement('canvas');
+  board.width = canvas.width;
+  board.height = canvas.height;
+  const bctx = board.getContext('2d', { willReadFrequently: true })!;
+  bctx.imageSmoothingEnabled = false;
+  bctx.drawImage(scaled, rect.left, rect.top, rect.width, rect.height);
+
+  const expected = bctx.getImageData(0, 0, board.width, board.height).data;
+  const actual = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let stalePixels = 0, missingPixels = 0, changedPixels = 0, mismatchedPixels = 0;
+  const alphaValues = new Set<number>();
+  const unexpectedColors = new Set<number>();
+  for (let i = 0; i < actual.length; i += 4) {
+    if (actual[i] !== expected[i] || actual[i + 1] !== expected[i + 1] ||
+      actual[i + 2] !== expected[i + 2] || actual[i + 3] !== expected[i + 3]) {
+      mismatchedPixels++;
+      if (actual[i + 3] > 0 && expected[i + 3] === 0) stalePixels++;
+      else if (actual[i + 3] === 0 && expected[i + 3] > 0) missingPixels++;
+      else changedPixels++;
+    }
+    if (actual[i + 3] === 0) continue;
+    alphaValues.add(actual[i + 3]);
+    const colour = packRgb(actual[i], actual[i + 1], actual[i + 2]);
+    if (!palette.has(colour)) unexpectedColors.add(colour);
+  }
+  return {
+    coat: cfg.coat,
+    frame: source.src.split('/').pop() ?? source.src,
+    facing: pet.facing,
+    scale: pet.scale,
+    nativeWidth: source.naturalWidth,
+    nativeHeight: source.naturalHeight,
+    mismatchedPixels,
+    stalePixels,
+    missingPixels,
+    changedPixels,
+    recolouredPixels,
+    alphaValues: [...alphaValues],
+    unexpectedColors: [...unexpectedColors],
+    sourceColours: [...sourceColours],
+    outlineChanged,
+    structuralChanged,
+    // every colour of the source is one of the 22, so the lookup missed nothing
+    unmappedColours: [...unmappedColours],
+    passthrough: coatFrames.for(source, cfg.coat) === source,
+    framesBuilt: coatFrames.built,
+    ok: mismatchedPixels === 0 && unexpectedColors.size === 0 && outlineChanged === 0 &&
+      structuralChanged === 0 && unmappedColours.size === 0 &&
+      alphaValues.size > 0 && [...alphaValues].every((a) => a === 255) &&
+      passthroughMatchesCoat(cfg.coat, coatFrames.for(source, cfg.coat) === source),
+  };
+}
+
+function passthroughMatchesCoat(coat: PetConfig['coat'], passthrough: boolean): boolean {
+  return coat === 'calico' ? passthrough : !passthrough;
+}
+
 function publishDiagnostics(): void {
   window.__petDiag = {
     ready: true,
@@ -1433,6 +1726,8 @@ function publishDiagnostics(): void {
       randomEnabled: cfg.randomChatter,
     },
     natural: naturalDiag(),
+    coat: { current: cfg.coat, framesBuilt: coatFrames.built },
+    companion: companionDiag(),
     trace: trace.slice(-40),
     diagFrames,
     shape: { rectangles: shapeRectCount, revision: shapeRevision },

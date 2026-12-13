@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PetController, ROAM_SPEED_PX } from '../dist/renderer/renderer/core/controller.js';
+import { PetController, ROAM_SPEED_PX, TUNING } from '../dist/renderer/renderer/core/controller.js';
 
 function createPet(area = { x: 0, y: 0, width: 1000, height: 800 }) {
   const atlas = { width: 76, height: 68 };
@@ -113,6 +113,51 @@ test('roam velocity vector matches the configured walk speed on diagonal legs', 
       Math.abs(speed - ROAM_SPEED_PX.normal) < 0.01,
       `expected velocity magnitude ${ROAM_SPEED_PX.normal}, got ${speed} (vx=${pet.vx}, vy=${pet.vy})`,
     );
+  } finally {
+    Math.random = random;
+  }
+});
+
+test('settle() stops travel at once, holds through a focus session and gives a breather after it', () => {
+  const random = Math.random;
+  Math.random = () => 0.9;
+  try {
+    for (const mode of ['roam', 'follow']) {
+      const pet = createPet();
+      pet.mode = mode;
+      pet.restore(500, 800, 1);            // on the ground, so gravity adds nothing
+      const step = (animBusy) => pet.update(1 / 60, {
+        dragging: false,
+        pointer: { x: 900, y: 300 },
+        roamSpeed: 'normal',
+        animBusy,
+      });
+      step(false);
+      step(false);
+      assert.equal(pet.isMoving, true, `${mode}: on its way`);
+
+      pet.settle();
+      assert.equal(pet.isMoving, false, `${mode}: not travelling the moment the session starts`);
+      assert.ok(pet.roamRestLeft > 0 && pet.roamRestLeft <= TUNING.roamRestMaxMs / 1000, `${mode}: a short breather, not a long one`);
+      const where = { x: pet.x, y: pet.y };
+      for (let i = 0; i < 600; i++) step(true);   // ten seconds of focus
+      assert.deepEqual({ x: pet.x, y: pet.y }, where, `${mode}: the cat stays exactly where it settled`);
+      assert.equal(pet.isMoving, false);
+
+      // ... but not for good: once the session is over it sets off again
+      let moved = false;
+      for (let i = 0; i < 300 && !moved; i++) {
+        step(false);
+        moved = Math.hypot(pet.x - where.x, pet.y - where.y) > 1;
+      }
+      assert.equal(moved, true, `${mode}: travels again when the session ends`);
+    }
+    // a resting cat has nothing to settle, and settling does not pick it up
+    const rest = createPet();
+    rest.restore(500, 800, 1);
+    rest.settle();
+    assert.equal(rest.isMoving, false);
+    assert.deepEqual({ x: rest.x, y: rest.y }, { x: 500, y: 800 });
   } finally {
     Math.random = random;
   }

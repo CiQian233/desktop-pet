@@ -5,7 +5,11 @@ declare global { interface Window { bubble: BubbleBridge } }
 const PERIOD_LABEL: Record<string, string> = {
   morning: '清晨', afternoon: '午后', evening: '傍晚', night: '夜晚',
 };
-const KIND_LABEL: Record<string, string> = { startup: '迎接', time: '时段', random: '闲聊' };
+const KIND_LABEL: Record<string, string> = {
+  startup: '迎接', time: '时段', random: '闲聊',
+  'focus-start': '专注', 'focus-end': '番茄钟', 'break-end': '番茄钟', 'next-round': '番茄钟',
+  'sit-break': '久坐提醒', 'water-break': '喝水提醒',
+};
 
 window.bubble.onShow((payload) => {
   document.getElementById('bubble-name')!.textContent = payload.name;

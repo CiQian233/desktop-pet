@@ -147,9 +147,19 @@ $cases = @(
       param($d) $d.dialogueCheck.ok -eq $true -and $d.dialogueCheck.hiddenOnDisable -eq $true -and `
       $d.dialogueCheck.randomOff -eq $true -and $d.dialogueCheck.periodLabel -eq $true -and `
       $d.dialogueCheck.belowPlacement -eq $true -and $d.dialogueCheck.tailFollows -eq $true -and $d.dialogueCheck.edgeInside -eq $true } },
-  @{ name = 'settings-check'; config = @{}; probe = 'settings'; smokeMs = 12000; expect = {
+  # v1.1 also checks, on the same page: no trace of the removed plugin tab, the
+  # six coat cards and what picking one does, the full-screen switch, the
+  # pomodoro and reminder controls, and that no page is clipped in either theme
+  # at the default window size or the narrowest one.
+  @{ name = 'settings-check'; config = @{}; probe = 'settings'; smokeMs = 50000; waitMs = 90000; expect = {
       param($d) $d.settingsCheck.ok -eq $true -and $d.settingsCheck.tabs.Count -eq 7 -and `
-      $d.settingsCheck.restoredScale -eq $d.settingsCheck.beforeScale } },
+      $d.settingsCheck.restoredScale -eq $d.settingsCheck.beforeScale -and `
+      $d.settingsCheck.features.noPluginLeftovers -eq $true -and `
+      $d.settingsCheck.features.coatCards -eq $true -and $d.settingsCheck.features.coatSwitch -eq $true -and `
+      $d.settingsCheck.features.coatKeyboard -eq $true -and $d.settingsCheck.features.autoHideSwitch -eq $true -and `
+      $d.settingsCheck.features.durations -eq $true -and $d.settingsCheck.features.reminderControls -eq $true -and `
+      $d.settingsCheck.features.sessionFromPage -eq $true -and $d.settingsCheck.layoutClean -eq $true -and `
+      $d.settingsCheck.layout.wide.Count -eq 14 -and $d.settingsCheck.layout.narrow.Count -eq 14 } },
   @{ name = 'shape-check'; config = @{}; probe = 'shape'; smokeMs = 8000; expect = {
       param($d) $d.shapeCheck.ok -eq $true -and $d.shapeCheck.initialBody -eq $true -and `
       $d.shapeCheck.initialPaddingExcluded -eq $true -and $d.shapeCheck.scaleUpdated -eq $true -and `
@@ -186,7 +196,53 @@ $cases = @(
   @{ name = 'speed-normal'; config = @{ mode = 'roam'; roamSpeed = 'normal' }; probe = 'speed'; smokeMs = 12000; expect = {
       param($d) $d.speedCheck.peakSpeed -ge 95 -and $d.speedCheck.peakSpeed -le 150 } },
   @{ name = 'speed-fast'; config = @{ mode = 'roam'; roamSpeed = 'fast' }; probe = 'speed'; smokeMs = 12000; expect = {
-      param($d) $d.speedCheck.peakSpeed -ge 175 -and $d.speedCheck.peakSpeed -le 250 } }
+      param($d) $d.speedCheck.peakSpeed -ge 175 -and $d.speedCheck.peakSpeed -le 250 } },
+  # v1.1 COATS. Every coat is the calico artwork recoloured through the 22-colour
+  # lookup and nothing else. The real backing store is compared with an
+  # independently recoloured copy of the source frame at 2x/3x/4x/6x and in both
+  # facings, and the click mask and the native window shape with the calico's.
+  @{ name = 'coat-check'; config = @{}; probe = 'coat'; smokeMs = 50000; waitMs = 90000; expect = {
+      param($d)
+      $d.coatCheck.ok -eq $true -and $d.coatCheck.audits -eq 48 -and $d.coatCheck.auditFailures -eq 0 -and `
+      $d.coatCheck.shapeFailures -eq 0 -and $d.coatCheck.maskMismatches -eq 0 -and `
+      $d.coatCheck.shapeMismatches -eq 0 -and $d.coatCheck.carriedOn -eq $true -and `
+      $d.coatCheck.roundTrip -eq $true -and $d.coatCheck.hotSwitchMs -ge 0 -and $d.coatCheck.hotSwitchMs -le 400 } },
+  # v1.1 FULL-SCREEN AUTO-HIDE. The pet steps aside for a full-screen app on its
+  # own display and comes back unchanged: nothing persisted, the frame loop at
+  # rest, no dozing on return, the user's own hide still winning, a locked screen
+  # outranking it. Runs one real detector helper and checks, after the app has
+  # exited, that no helper was left behind.
+  @{ name = 'fullscreen-check'; config = @{}; probe = 'fullscreen'; smokeMs = 55000; waitMs = 100000; expect = {
+      param($d)
+      $d.fullscreenCheck.ok -eq $true -and $d.fullscreenCheck.hidesForFullscreen -eq $true -and `
+      $d.fullscreenCheck.nothingPersisted -eq $true -and $d.fullscreenCheck.loopStopped -eq $true -and `
+      $d.fullscreenCheck.manualWins -eq $true -and $d.fullscreenCheck.helperAnswered -eq $true -and `
+      $d.fullscreenCheck.helperStoppedOnLock -eq $true }; after = {
+      param($d, $AppProcess)
+      $pids = @($d.fullscreenCheck.helper.pid, $d.fullscreenCheck.helper.secondPid) | Where-Object { $_ }
+      $deadline = (Get-Date).AddSeconds(8)
+      do {
+        $alive = @($pids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+        if ($alive.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 250
+      } while ((Get-Date) -lt $deadline)
+      if ($alive.Count -gt 0) { return $false }
+      # a detector helper whose parent is gone is an orphan; one whose parent is
+      # alive belongs to a CalicoPet that is still running
+      $helpers = @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+        Where-Object { $_.CommandLine -like '*fullscreen-probe.ps1*' })
+      $orphans = @($helpers | Where-Object { -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) })
+      return ($orphans.Count -eq 0) } },
+  # v1.1 POMODORO + REMINDERS, end to end: the settings page and the menu drive
+  # the scheduler in the main process, the cat performs each cue and its bubble
+  # carries a line of its own personality, reminders wait while the pet is hidden
+  # and are skipped rather than replayed late, a locked screen stops the clock.
+  @{ name = 'companion-check'; config = @{}; probe = 'companion'; smokeMs = 60000; waitMs = 110000; expect = {
+      param($d)
+      $d.companionCheck.ok -eq $true -and $d.companionCheck.catSettlesDown -eq $true -and `
+      $d.companionCheck.startLineSaid -eq $true -and $d.companionCheck.wokeToStretch -eq $true -and `
+      $d.companionCheck.reminderWaits -eq $true -and $d.companionCheck.reminderSkipped -eq $true -and `
+      $d.companionCheck.lockStopsClock -eq $true } }
 )
 
 if ($Only) {
@@ -277,6 +333,14 @@ foreach ($case in $cases) {
   $expectation = $case['expect']
   if ($expectation -isnot [scriptblock]) { throw "missing expectation scriptblock for $($case.name)" }
   $ok = & $expectation $diag
+  # some cases also judge what the app left behind once it had exited
+  if ($case['after']) {
+    $post = & $case['after'] $diag $proc
+    if ($post -ne $true) {
+      $ok = $false
+      $summary = "left something behind after exit"
+    }
+  }
   $summary = "scale={0} css={1}x{2} mode={3} paused={4} ground={5}" -f `
     $diag.scale, $diag.css.w, $diag.css.h, $diag.mode, $diag.paused, $diag.pos.ground
   if ($diag.drag) {
@@ -368,6 +432,29 @@ foreach ($case in $cases) {
     $summary += " | windowSync samples={0} maxDriftX={1} maxDriftY={2} (limit {3})" -f `
       $diag.staleCheck.samples, $diag.staleCheck.maxDriftX, `
       $diag.staleCheck.maxDriftY, $diag.staleCheck.limit
+  }
+  if ($diag.coatCheck) {
+    $summary += " | coats audits={0} built={1} hotSwitch={2}ms drift={3} maskDiff={4} shapeDiff={5}" -f `
+      $diag.coatCheck.audits, $diag.coatCheck.framesBuilt, $diag.coatCheck.hotSwitchMs, `
+      $diag.coatCheck.positionDrift, $diag.coatCheck.maskMismatches, $diag.coatCheck.shapeMismatches
+  }
+  if ($diag.fullscreenCheck) {
+    $summary += " | fullscreen hide={0} loopStopped={1} sleepy={2} manualWins={3} helper={4} cadence={5} stopped={6}" -f `
+      $diag.fullscreenCheck.hidesForFullscreen, $diag.fullscreenCheck.loopStopped, `
+      $diag.fullscreenCheck.restoreNotSleepy, $diag.fullscreenCheck.manualWins, `
+      $diag.fullscreenCheck.helperAnswered, $diag.fullscreenCheck.helperCadence, $diag.fullscreenCheck.helperStoppedOnLock
+  }
+  if ($diag.companionCheck) {
+    $summary += " | companion start={0} wake={1} break={2} autoNext={3} sit={4} water={5} waits={6} skips={7} lock={8}" -f `
+      $diag.companionCheck.catSettlesDown, $diag.companionCheck.wokeToStretch, $diag.companionCheck.breakEndsSoftly, `
+      $diag.companionCheck.autoNext, $diag.companionCheck.sitReminder, $diag.companionCheck.waterReminder, `
+      $diag.companionCheck.reminderWaits, $diag.companionCheck.reminderSkipped, $diag.companionCheck.lockStopsClock
+  }
+  if ($diag.settingsCheck -and $diag.settingsCheck.page) {
+    $summary += " | settings tabs={0} cards={1} switch={2} session={3} layout={4}" -f `
+      ($diag.settingsCheck.tabs -join ','), $diag.settingsCheck.page.coatOrder.Count, `
+      $diag.settingsCheck.features.coatSwitch, $diag.settingsCheck.features.sessionFromPage, `
+      $diag.settingsCheck.layoutClean
   }
   Save-CaseResult -CaseName $case.name -Passed ([bool]$ok) -SummaryText $summary -LogPath $log -Diag $diag
   if ($ok) { Write-Host ("PASS  {0,-18} {1}" -f $case.name, $summary) }

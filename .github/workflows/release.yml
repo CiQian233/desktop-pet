@@ -88,7 +88,7 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1 -Seconds 6
 
       - name: Development behaviour matrix
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1
 
       - name: Windows native shape hit test
@@ -110,7 +110,7 @@ jobs:
         run: npm run pack:all
 
       - name: Portable behaviour matrix
-        timeout-minutes: 10
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist/portable/CalicoPet-portable-*.exe | Select-Object -First 1

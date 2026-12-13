@@ -247,3 +247,66 @@ test('wake timer does not arm while a transient natural action is still playing'
   h.advance(16, frame);
   assert.equal(h.timers.size, 4, 'wake timer arms once the cat is actually asleep');
 });
+
+test('a focus session silences the small talk and lets go afterwards', () => {
+  const h = harness();
+  assert.equal(h.scheduler.focusing, false);
+  assert.equal(h.scheduler.chatterScheduled, true);
+  assert.equal(h.scheduler.naturalScheduled, true);
+  const frame = () => h.scheduler.tick();
+
+  h.scheduler.setFocus(true);
+  assert.equal(h.scheduler.focusing, true);
+  assert.equal(h.scheduler.chatterScheduled, false, 'no chatter while focusing');
+  assert.equal(h.scheduler.naturalScheduled, false, 'and no random actions');
+  h.advance(600_000, frame);
+  assert.equal(h.calls.chatter + h.calls.natural, 0);
+  assert.ok(h.calls.blink > 0, 'blinking is not small talk: a focusing cat still blinks');
+
+  // settings changed, or a stop and a resume, during the session re-arm nothing
+  h.scheduler.applySettings({ bubblesEnabled: true, randomChatter: true, naturalEnabled: true, naturalFrequency: 'high' });
+  assert.equal(h.scheduler.chatterScheduled, false);
+  assert.equal(h.scheduler.naturalScheduled, false);
+  h.scheduler.setRunning(false);
+  h.scheduler.setRunning(true);
+  assert.equal(h.scheduler.chatterScheduled, false);
+  assert.equal(h.scheduler.naturalScheduled, false);
+  h.scheduler.setFocus(true);
+  assert.equal(h.scheduler.focusing, true);
+
+  // the session over, the cat gets its small talk back
+  h.scheduler.setFocus(false);
+  assert.equal(h.scheduler.focusing, false);
+  assert.equal(h.scheduler.chatterScheduled, true);
+  assert.equal(h.scheduler.naturalScheduled, true);
+  h.advance(600_000, frame);
+  assert.ok(h.calls.chatter > 0, 'chatter resumes');
+  assert.ok(h.calls.natural > 0, 'random actions resume');
+});
+
+test('after a companion line the small talk stays quiet for a minute', () => {
+  const h = harness();                     // chatter is due at 4:00
+  h.advance(200_000);                      // 3:20: a reminder line is shown
+  h.scheduler.noteCompanionCue();
+  h.advance(60_999);
+  assert.equal(h.calls.chatter, 0, 'no small talk within a minute of the reminder');
+  h.advance(1);
+  assert.equal(h.calls.chatter, 1, 'the chatter that was on its way plays right after the hold');
+  assert.equal(h.scheduler.chatterScheduled, true, 'and the interval starts again');
+
+  // a cue that lands long before the chatter is due leaves the schedule alone
+  const g = harness();
+  g.advance(10_000);
+  g.scheduler.noteCompanionCue();
+  g.advance(229_999);
+  assert.equal(g.calls.chatter, 0);
+  g.advance(1);
+  assert.equal(g.calls.chatter, 1, 'still at 4:00, well clear of the hold');
+
+  // with the chatter off there is nothing to hold
+  const off = harness();
+  off.scheduler.applySettings({ bubblesEnabled: true, randomChatter: false, naturalEnabled: true, naturalFrequency: 'low' });
+  off.scheduler.noteCompanionCue();
+  assert.equal(off.scheduler.chatterScheduled, false);
+  assert.equal(off.timers.size, 2, 'blink and natural action, and nothing else');
+});

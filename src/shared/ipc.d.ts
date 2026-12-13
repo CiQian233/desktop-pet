@@ -25,12 +25,51 @@ export interface FrameInfo {
   version: string;
   activityActive: boolean;
   powerSaving: boolean;
+  /** true while a pomodoro focus session is actively running (for renderer reload recovery) */
+  focusActive?: boolean;
   /** true only for automated runs; enables the renderer's introspection hook */
   testMode: boolean;
   /** test-only switches that exercise the real startup/idle scheduling paths */
   forceGreet?: boolean;
   fastIdle?: boolean;
 }
+
+/** the pomodoro's phase; `paused` is a flag on top of focus/break, not a phase */
+export type PomodoroPhase = 'idle' | 'focus' | 'break';
+
+/**
+ * Something the cat should act out: an animation and one bubble line, chosen
+ * by the renderer from the personality's line pool for that cue.
+ */
+export type CompanionCue =
+  | 'focus-start' | 'focus-end' | 'break-end' | 'next-round'
+  | 'sit-break' | 'water-break';
+
+/** plain snapshot of the timers, for the settings page and the tray */
+export interface CompanionSnapshot {
+  pomodoro: {
+    phase: PomodoroPhase;
+    paused: boolean;
+    /** milliseconds left in the current phase; 0 while idle */
+    remainingMs: number;
+    /** the same time as "m:ss", ready to show */
+    remainingLabel: string;
+    /** full length of the current phase in milliseconds; 0 while idle */
+    totalMs: number;
+    /** focus sessions finished since the app started */
+    completed: number;
+  };
+  reminder: {
+    enabled: boolean;
+    intervalMs: number;
+    /** milliseconds until the next sedentary / water reminder */
+    remainingMs: number;
+    /** the same time as "m:ss", ready to show */
+    remainingLabel: string;
+  };
+}
+
+export type CompanionAction = 'start' | 'pause' | 'resume' | 'reset';
 
 /** the pet page's whole view of the main process */
 export interface PetBridge {
@@ -67,6 +106,12 @@ export interface PetBridge {
   onActivity(cb: (active: boolean) => void): void;
   onPowerSaving(cb: (enabled: boolean) => void): void;
   onNaturalPreview(cb: (key: string) => void): void;
+  /** true while the pointer carries the cat; reminders wait for it to be put down */
+  setHeld(held: boolean): void;
+  /** the pomodoro phase changed: the cat settles down and keeps quiet while focusing */
+  onCompanion(cb: (state: { phase: PomodoroPhase; paused: boolean }) => void): void;
+  /** act out a reminder (animation + one bubble line) */
+  onCue(cb: (cue: CompanionCue) => void): void;
 }
 
 export interface DisplayOption {
@@ -76,17 +121,15 @@ export interface DisplayOption {
   primary: boolean;
 }
 
-export interface PluginOption {
-  name: string;
-  hasManifest: boolean;
-}
-
 export interface SettingsState {
   config: PetConfig;
   version: string;
   hidden: boolean;
+  /** hidden because a full-screen window covers the pet's display (not the user's own hide) */
+  autoHidden: boolean;
+  /** whether the full-screen detector is currently polling */
+  fullscreenWatch: boolean;
   displays: DisplayOption[];
-  plugins: PluginOption[];
 }
 
 export interface SettingsBridge {
@@ -94,10 +137,15 @@ export interface SettingsBridge {
   patch(part: Partial<PetConfig>): Promise<PetConfig>;
   close(): void;
   toggleHidden(): void;
-  openPlugins(): Promise<string>;
   openRepository(): Promise<void>;
   previewNatural(key: string): Promise<void>;
+  /** the timers right now, without re-reading the whole settings state */
+  getCompanion(): Promise<CompanionSnapshot>;
+  /** start / pause / resume / reset the pomodoro; answers with the timers afterwards */
+  companion(action: CompanionAction): Promise<CompanionSnapshot>;
   onState(cb: (state: SettingsState) => void): void;
+  /** pushed about once a second while the settings window is open and a timer runs */
+  onCompanion(cb: (snapshot: CompanionSnapshot) => void): void;
 }
 
 export interface BubblePayload {

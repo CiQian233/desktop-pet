@@ -227,6 +227,17 @@ export class PetController {
     this.vy = 0;
   }
 
+  /**
+   * Stop travelling where it stands. A focus session calls this once: the cat
+   * gives up its destination and stays put until the session ends.
+   */
+  settle(): void {
+    this.roamTarget = null;
+    this.chasing = false;
+    // a short breather, so it does not set off again the instant the session ends
+    this.roamRestLeft = (TUNING.roamRestMinMs + Math.random() * (TUNING.roamRestMaxMs - TUNING.roamRestMinMs)) / 1000;
+  }
+
   restore(x: number, y: number, facing: 1 | -1): void {
     this.x = x;
     this.y = y;

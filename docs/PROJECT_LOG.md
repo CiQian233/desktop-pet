@@ -962,6 +962,41 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
   - 创建 Release `v1.0`（标题 `CalicoPet v1.0`，tag 指向 `8133fcd`，正文为 `changelog/v1.0.md`，上传本机验收的 4 个附件：便携版、安装包、blockmap、`SHA256SUMS.txt`），GitHub API 返回的 4 个附件 SHA-256 摘要与本地完全一致；
   - tag 触发的 `release.yml`（run `48492642027`）在 3 秒内取消，零云端产物混入；随后以 `docs: finalize v1.0 release [skip ci]` 回填 CI 结果并同步 Release 正文。
 
+### 4ac. v1.1（1.1.0）：移除插件，内建六款花色、全屏自动隐藏与番茄钟/提醒（会话 26，2026-12-13，本地验收完成，未推送）
+
+用户要求以资深全栈工程师身份接手并完整交付：通读代码后彻底移除插件机制；完成三项 P0 功能（多花色皮肤、全屏应用自动隐藏、番茄钟与久坐/喝水提醒）；全量自动化验证必须全部通过且不得削弱；打出 v1.1 双产物并完成成品验收；写更新日志。红线：运行时零依赖、源码一律 UTF-8 不得用 PowerShell 重写、`76×68` 像素与默认三花逐像素不变、不抢键盘焦点、配置向后兼容、不动历史产物与个人文件、不推送不发布。
+
+本轮按“纯逻辑模块 + 单元测试 → 主进程接线 → 设置页 → 行为探针”的顺序完成六组改动，版本号升至 `1.1.0`（依赖未动）：
+
+1. **移除插件机制**（`plugins/`、`package.json`、`scripts/sync-assets.mjs`、`src/settings/**`、`src/main/main.ts`、`src/main/settings-preload.ts`、`src/shared/ipc.d.ts`）：删除插件目录、随包发布与设置页「插件」分页及「打开插件目录」通道。插件此前只有目录与说明页，从未执行过任何代码；`settings-check` 新增 `noPluginLeftovers` 断言。
+2. **六款猫咪花色**（`src/renderer/core/coats.ts`、`src/renderer/core/coat-bitmap.ts`、`src/renderer/renderer.ts`、`src/main/config-core.ts`、`src/shared/pet-config.d.ts`、`src/main/main.ts`、`src/settings/**`、`scripts/coats.test.mjs`）：126 帧只使用 22 色调色板，花色即一张“原色 → 新色”查表 + 运行时逐像素重着色，不新增图片；描边、瞳孔、高光、胡须等 8 个结构色与 alpha 通道不改，点击穿透遮罩在各花色下相同；默认三花直接绘制原始 PNG。新配置项 `coat`（默认 `calico`），遮罩缓存键加入花色；设置页六张单选卡片（方向键 / Home / End），舞台、图鉴与关于页同步换色，右键与托盘菜单新增「猫咪花色」子菜单。
+3. **全屏应用自动隐藏**（`src/main/fullscreen-policy.ts`、`src/main/fullscreen-watch.ts`、`scripts/fullscreen-probe.ps1`、`src/main/main.ts`、`scripts/fullscreen-policy.test.mjs`）：纯函数判定“前台窗口矩形 = 桌宠所在显示器的整块屏幕”，最大化的窗口因超出屏幕边缘不算（实测最大化的 Edge 窗口矩形为左上 `(-8, -8)`、右下 `(2568, 1400)`，屏幕为 `2560×1440`）；单个隐藏的 Windows PowerShell 5.1 辅助进程按需应答（1.8 秒一问，连续 2 次命中才隐藏，无人提问即闲置，stdin 关闭自行退出，另有 15 分钟看门狗）；在线状态优先级为手动隐藏 > 锁屏/休眠 > 全屏，检测器不应答时不判定、不隐藏。新配置项 `autoHideFullscreen`（默认开），开关在「免打扰」页。
+4. **番茄钟与久坐 / 喝水提醒**（`src/main/companion-core.ts`、`src/main/main.ts`、`src/renderer/renderer.ts`、`src/renderer/core/dialogue.ts`、`src/renderer/core/idle-scheduler.ts`、`src/bubble/bubble.ts`、`src/settings/**`、`scripts/companion-core.test.mjs`）：纯逻辑调度器（可注入时钟，全程单宿主定时器），表达方式只有猫咪动作与气泡；两个时钟只在桌面可用时走动，猫不可见时提示暂存（番茄钟 2 分钟、提醒 5 分钟后作废），两条提示至少间隔 30 秒。新配置项 `pomodoroFocusMinutes` 25 [5–90]、`pomodoroBreakMinutes` 5 [1–30]、`pomodoroAutoNext` false、`breakReminderEnabled` false、`breakReminderMinutes` 45 [10–180]；新增「专注与提醒」分页（设置中心仍为 7 页）、六种提示的三性格台词、右键与托盘的「番茄钟」子菜单及托盘倒计时。
+5. **验证体系**（`src/main/test-probe.ts`、`src/main/settings-probe.ts`、`scripts/verify-behaviour.ps1`、`scripts/*.test.mjs`）：行为矩阵由 36 例扩到 **39 例**（`coat-check` 在 4 档倍率 × 2 朝向 × 6 花色共 48 组上做逐像素审计并比对原生命中区域；`fullscreen-check` 走完隐藏/恢复状态机并在成品里启动真实检测进程；`companion-check` 端到端驱动开始、暂停、续计、到点、自动续轮、重置与两类提醒）；`settings-check` 增加新分页断言、双主题 × 双宽度共 28 行防裁切与 `noFocusTaken`；单元测试由 28 项增至 **69 项**；CI 矩阵步骤超时 10 → 15 分钟。
+6. **验收中发现并修复的两个真实缺陷**：
+   - 行为矩阵弹出的设置窗会激活到前台并占住键盘（A/B 实测 `isFocused=true`、页面 `hasFocus=true`），正在用电脑的人此刻的按键落进被测页面，造成一次花色被改成 `siamese` 的偶发失败；另外窗口被遮挡时页面定时器被节流到约 1 次/秒，导致一次超时。修复：测试模式下设置窗以 `showInactive()` 显示并让真实点击穿透，探针期间关闭该页面的后台节流，并新增 `noFocusTaken` 断言；正式使用时打开设置窗的行为不变。
+   - 首次打包时 `package.json` 的 `extraResources` 把单文件的 `to` 写成文件夹名，electron-builder 于是把全屏检测脚本写成文件 `resources/probes`，正式包里全屏自动隐藏会因找不到脚本而保持关闭（开发版读仓库里的脚本，开发矩阵发现不了）。包内容核对与便携版矩阵的 `fullscreen-check` 都抓到了它；改为 `probes/fullscreen-probe.ps1` 后重新打包，并重做全部成品验收。
+
+7. **复审与精修（二次验收合入）**：针对初版交付做全量代码走查、视觉与成品复核，修复并优化 6 处真实问题后重打双产物并重做全套验收：
+   - `src/main/companion-core.ts`：修复隐藏/忙碌期间提醒覆盖已排队番茄钟提示、以及旧提醒 `dueAt` 导致新番茄钟提示因 2 分钟 TTL 被立即丢弃的队列优先级缺陷，补齐 `scripts/companion-core.test.mjs` 回归单测（单测 69 → **70/70**）。
+   - `scripts/fullscreen-probe.ps1`：启动时启用 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`（含 `SetProcessDpiAwareness(2)` 回退）确保高 DPI / 混合多屏物理像素坐标一致；移除对 `ApplicationFrameHost.exe` 的无条件排除，使 UWP 全屏视频与商店应用可正常触发自动隐藏（最大化窗口因不覆盖任务栏仍不误判）。
+   - `src/main/main.ts`、`src/shared/ipc.d.ts`、`src/renderer/renderer.ts`：`openSettingsWindow()` 补调 `syncCompanionTicker()`，修复仅开启久坐提醒且番茄钟未启动时设置页剩余时间不刷新的问题；`FrameInfo` 增加 `focusActive` 字段，渲染进程重载恢复后继续维持专注静默；`maskCache` 改用不含花色的 `(frame.src, facing, scale)` 键复用 alpha 掩码，切花色不重复 `getImageData`、减少 5/6 遮罩内存占用。
+   - `src/renderer/core/coats.ts`、`src/settings/settings.css`：重调「黑猫」色板（由偏浅紫灰块收束为丝绒深黑阶梯配金黄大眼），收紧「专注与提醒」页纵向间距，使其在 `880×660` 默认窗下两套风格均完整一屏呈现、零裁切零滚动；并在 `1.1.0` 版本号下刷新全套 30 张设置页截图。
+
+**验证与打包结果**：
+- 源码文本守卫与负例自检：通过（86 个文件干净）；
+- 单元测试：**70/70**（原有 28 项 + 新增 42 项：`companion-core` 19、`fullscreen-policy` 8、`coats` 6、`config-core` +3、`dialogue` +3、`idle-scheduler` +2、`controller` +1）；
+- 官方依赖审计（high 门禁）：通过（0 high/critical；12 条低/中危全部在打包工具链，验收当天 registry 新增了 `glob` 的公告 `GHSA-c6wh-w8c3-cv3g`）；
+- 126 帧素材审计（0 失败，最大帧间重心跳变 2.74px）、126/126 过渡保留审计、朝向对称度审计（5 帧均 `judgeable: True`）：全部通过；
+- 开发版启动冒烟、Windows 原生命中与完整行为矩阵 **39/39**：全部通过；
+- **v1.1（1.1.0）本地发布物**（均 `NotSigned`；`0.1.0`–`1.0.0` 共 27 个历史产物在打包前后及全部验收结束后 SHA-256 与字节大小全部一致）：
+  - `dist/portable/CalicoPet-portable-1.1.0.exe`（102,738,895 bytes，SHA-256 `ee9c9ca4e8b30f0a1ac761337c0e214c06d2adfac7401b5140704997089909ac`）
+  - `dist/installer/CalicoPet-setup-1.1.0.exe`（112,966,480 bytes，SHA-256 `b55ea1bd9e98bdcdbb4b1c53adb2fc35736aa86dbd82fec32d4823870cfeddc9`）
+  - `dist/installer/CalicoPet-setup-1.1.0.exe.blockmap`（119,427 bytes，SHA-256 `f414ae6c74767f0052cef7221a84eadf37b71e3280518bc41ac3f597f8648173`）
+  - 校验汇总：`dist/release-v1.1/SHA256SUMS.txt`；更新日志：`changelog/v1.1.md`。
+- **成品验收**：便携版冒烟通过且 `%TEMP%\CalicoPet` 无残留；便携版完整行为矩阵 **39/39**（含成品内真实检测进程的启动、应答、锁屏时退出与解锁后重启）；安装包在独立目录静默安装、6 秒冒烟启动与静默卸载全部通过，安装目录已清理；双产物 `app.asar` 逐字节一致（`a0b4b5d1e99018c7076d9feb0515b9a3264b811156afa31ae39567aa213e1879`），`resources/probes/fullscreen-probe.ps1` 与源码一致，仅保留 `en-US.pak` 与 `zh-CN.pak`，无插件文件；全部结束后 Electron、CalicoPet 与检测进程残留为 0。
+- **清理与边界**：已删除本轮过程产物（`dist/v11-work/`、`dist/installer-smoke/`，以及 `dist/smoke/` 下今日写入的 90 项），`dist/smoke/` 中其余 176 项历史文件、旧版本发布物、工作区原有的 `preview/frames/{chibi,real,retro}` 删除与个人文件均保持不动；验收证据（各项日志、矩阵逐例结果、包内容核对、历史产物比对、30 张设置页截图）保存在 `dist/release-v1.1/`。未推送、未创建 tag 与 Release，GitHub Actions 未在 v1.1 代码上运行。
+
 ---
 
 ## 5. 变更时间线
@@ -1032,6 +1067,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
 | 2026-12-04 | — | **v0.4.1 发布**（补记；本日志此前未记录，内容以 `changelog/v0.4.1.md` 为准）：构建链依赖安全、运动边界与 IPC 权限、主进程与测试探针拆分、日志恢复、配置迁移、测试门禁；提交与 tag `0abea45` | `changelog/v0.4.1.md`, `src/main/test-probe.ts`, `dist/release-v041/**` |
 | 2026-12-05 | 24 | **v0.4.2：不改功能的优化与体积精简**（已发布 GitHub：提交与 tag `47295ea`，`main` 的 CI 首次全绿，Release 4 个附件）：空闲调度抽为可单测模块并修正眨眼/打盹/动作与移动冲突；Alt+F4 守卫、未捕获异常策略、空名字反馈；键盘焦点策略（猫窗口平时不可激活，菜单期间激活）；显示器缓存与窗口形状去重；共享 IPC 类型与死代码清理；CI 补 Python 依赖与过渡基线；只保留中英文语言包（便携版 −7.08%、安装包 −7.03%）；单元测试 25 项、矩阵 36 项（新增 `anim-travel`、`menu-focus`） | `changelog/v0.4.2.md`, `src/renderer/core/idle-scheduler.ts`, `src/shared/ipc.d.ts`, `scripts/idle-scheduler.test.mjs`, `scripts/verify-focus.ps1`, `tools/requirements.txt`, `tools/baselines/**`, `dist/release-v042/**`, `dist/portable/CalicoPet-portable-0.4.2.exe`, `dist/installer/CalicoPet-setup-0.4.2.exe`（详见 §4aa） |
 | 2026-12-10 | 25 | **v1.0（1.0.0）全面升级、README 双风格动态卡片与 GitHub 正式发布**（提交与 tag `8133fcd`，`main` CI `48492439386` 全绿，Release 4 附件远端 SHA-256 核验一致）：质量精修（空闲调度停用清零与时钟平移、动态 DPR 画布同步、去高 DPI 阈值重复缩放、遮罩缓存与图集并发加载、下方气泡尾巴防裁切与 IPC 去重、主进程日志安全与自启按需写入）；重构矢量掩码姿态引擎落地全套 **14 组 / 126 帧** 新版动作（基线 126/126）；修复设置窗截断无法滚动 Bug 并全面重构 7 分页，新增双风格持久化切换（默认 **暖系现代** / 可选 **像素手账**）、活体像素猫舞台、实时气泡预览与 7 动作像素图鉴；为 `README.md` 新增 1:1 复刻侧栏舞台卡片的明暗自适应循环 GIF（暖系现代 / 像素手账）并同步更新 `README.md`、`PLAN.md` 与 `changelog/v1.0.md`；单测 **28/28**、开发版及便携版矩阵均 **36/36**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致 | `changelog/v1.0.md`, `README.md`, `PLAN.md`, `docs/assets/stage-card-*.gif`, `src/**`, `tools/chibi_hd.py`, `tools/natural_frames.py`, `tools/export_chibi_hd.py`, `art/sprites/chibi-hd/**`, `tools/baselines/transition-before-hashes.json`, `scripts/*.mjs`, `scripts/*.test.mjs`, `package.json`, `dist/portable/CalicoPet-portable-1.0.0.exe`, `dist/installer/CalicoPet-setup-1.0.0.exe`, `dist/release-v1.0/SHA256SUMS.txt`（详见 §4ab） |
+| 2026-12-13 | 26 | **v1.1（1.1.0）：移除插件机制，内建六款猫咪花色、全屏应用自动隐藏与番茄钟/久坐喝水提醒（本地复审优化并验收完成；未推送、未创建 tag 与 Release，CI 未运行）**：22 色查表重着色花色（不新增素材，默认三花逐像素不变，复审精修丝绒黑猫色板与跨花色遮罩缓存复用）、纯函数全屏判定 + 单个隐藏 Per-Monitor-V2 DPI 感知 PowerShell 检测进程（兼容 UWP 全屏应用）、可注入时钟的番茄钟/提醒调度（只用动作与气泡，复审修复队列优先级/TTL、设置窗倒计时刷新与重载专注态同步）；设置页以「专注与提醒」替换「插件」并收紧为 `880×660` 一屏无裁切；7 个新配置项均带默认值与范围校验；单测 **70/70**、开发版与便携版矩阵均 **39/39**、安装包安装/冒烟/卸载通过、双产物 `app.asar` 一致、27 个历史产物未动 | `changelog/v1.1.md`, `README.md`, `PLAN.md`, `src/main/companion-core.ts`, `src/main/fullscreen-policy.ts`, `src/main/fullscreen-watch.ts`, `src/renderer/core/coats.ts`, `src/renderer/core/coat-bitmap.ts`, `scripts/fullscreen-probe.ps1`, `scripts/*.test.mjs`, `src/**`, `package.json`, `dist/portable/CalicoPet-portable-1.1.0.exe`, `dist/installer/CalicoPet-setup-1.1.0.exe`, `dist/release-v1.1/**`（详见 §4ac） |
 
 > **会话归属存疑**：会话 5 与 6 的精确切分无从考证（会话原文不可读，见 §4l），
 > 上表按内容归并；时间线与结论本身均来自 §4g–§4k 与代码实测。
@@ -1049,7 +1085,7 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
    `art/sprites/chibi-hd/meta.json` 是动画的单一来源；`scripts/sync-assets.mjs`
    会把它和帧一起装配到 `dist/renderer/renderer/sprites/`，并校验每一帧都存在。
 3. 加动画 → 基础动作在 `tools/export_chibi_hd.py` 的 `ANIMS` 里登记；自然动作在 `tools/natural_frames.py` 中生成。参数复用 `Params` 的字段，图集自动读取 meta.json，**不必改渲染代码**。
-4. 加功能 → 走插件目录，不改主程序（M3 完成后）。
+4. 加功能 → 直接做进主程序：时序与判定先写成可注入时钟的纯逻辑模块（如 `src/main/companion-core.ts`、`src/main/fullscreen-policy.ts`）并配单元测试，再接主进程与设置页。插件机制已在 v1.1 移除。
 5. 改完必须验证（不要只靠肉眼看屏幕）：
    ```powershell
    npm run check:text
@@ -1057,17 +1093,21 @@ Release 已上传四个最终附件：portable exe、setup exe、setup blockmap 
    powershell -File scripts/smoke.ps1 -Seconds 6
    powershell -File scripts/verify-behaviour.ps1
    ```
-   这些命令会启动真实 Electron 窗口；测试通过 `PET_USER_DATA_DIR` 隔离配置。若需验证已确认的发布包，再给 `verify-behaviour.ps1` 传 `-Exe <发布exe路径>`。
+   这些命令会启动真实 Electron 窗口；测试通过 `PET_USER_DATA_DIR` 隔离配置。**发布前必须再对成品跑一遍**：
+   ```powershell
+   powershell -File scripts/verify-behaviour.ps1 -Exe dist\portable\CalicoPet-portable-<版本>.exe
+   ```
+   开发版直接读仓库里的文件，打包路径、漏文件这类问题只有成品矩阵能发现（v1.1 的检测脚本路径缺陷就是这样拦下的）。
 6. **每次对话结束前更新本文件的 §4 状态与 §5 时间线。**
 7. **当前及后续版本日志统一写入 `changelog/vX.Y.Z.md`**，与 tag/Release 同名，不再在 `docs/` 下重复新建版本日志。
 
 ### 还没做 / 下次可以接着做
 
-- **M3 插件宿主**：`plugins/` 目录已建好并随包发布（`extraResources`），但加载器还没写。
-  设计见 `PLAN.md` §3（manifest、权限白名单、沙箱、热加载、崩溃隔离）。
+- **v1.1 尚未发布**：产物与更新日志（`changelog/v1.1.md`）已就绪，但没有推送、没有创建 tag 与 Release，GitHub Actions 也没有在 v1.1 代码上运行。发布时按 v1.0 的流程走，并记得处理下面说的 Release 工作流；推送后先看 CI 的行为矩阵步骤（本地开发版约 5 分钟，便携版约 9 分钟）。
+- **真实全屏下的自动隐藏**：矩阵用“喂入样本”的方式走完了隐藏与恢复的状态机，也在成品里验证了真实检测进程能启动、按节奏应答、锁屏时退出；对真实前台窗口验证了“不铺满屏幕就不触发”。但“外部全屏窗口出现 → 桌宠隐藏 → 退出后恢复”这条真实路径还没有在游戏或全屏视频里跑过，需要人工验收。
 - **声音能力**：v0.4.0 已提供气泡台词但不播放音效；设置中心声音页仅说明现状，后续若加入音效需单独验收开关与打扰策略。
 - **硬件人工验收**：真实双屏热插拔、混合 DPI、真实拔电/锁屏/休眠仍需人工覆盖；自动测试使用受控状态与单屏环境。
-- **依赖公告**：2026-12-05 官方 audit 报 12 条（低危 4、中危 8，无 high/critical），全部在 electron-builder 工具链的 devDependencies 里；`npm run audit:deps` 的 high 门禁仍通过。建议单独执行 `npm audit fix`（或升级 electron-builder），然后重新打包并验收，不要与本轮改动混在一起。
-- **真实输入专项**：`scripts/verify-focus.ps1` 只在键鼠空闲 30 秒后才开始运行，改动焦点或菜单逻辑后应手动跑一次；退出码 0 通过、1 失败或被打断、3 因电脑在使用中而跳过。v0.4.2 的最终版本还没有完整跑过一次，建议离开键鼠时补跑：`powershell -File scripts/verify-focus.ps1`。
-- **Release 工作流需要一次决定**：v0.4.2 已按 v0.4.1 的方式发布（见 §4aa ⑩）。`release.yml` 由 `v*` tag 触发，审计修好后现在能跑通，会在发布步骤用云端构建的产物覆盖手动上传的同名附件，并多传 `SHA256SUMS-v0.4.2.txt`、在正文后追加自动生成的说明，所以每次这样发布都得手动取消它（v0.3.2、v0.4.2 都是如此）。后续二选一：让云端工作流成为唯一发布路径（用它构建的产物和校验文件），或把它的发布步骤改成只在手动触发时执行。本轮按“不多上传”的要求没有改工作流。
+- **依赖公告**：2026-12-13 官方 audit 报 12 条（低危 4、中危 8，无 high/critical），全部在 electron-builder 工具链的 devDependencies 里，其中 `glob` 的 `GHSA-c6wh-w8c3-cv3g` 是验收当天新发布的；`npm run audit:deps` 的 high 门禁仍通过。建议单独执行 `npm audit fix`（或升级 electron-builder），然后重新打包并验收，不要与其他改动混在一起。
+- **真实输入专项**：`scripts/verify-focus.ps1` 只在键鼠空闲 30 秒后才开始运行，改动焦点或菜单逻辑后应手动跑一次；退出码 0 通过、1 失败或被打断、3 因电脑在使用中而跳过。v0.4.2 的最终版本与 v1.1 都还没有完整跑过一次，建议离开键鼠时补跑：`powershell -File scripts/verify-focus.ps1`。
+- **Release 工作流需要一次决定**：v0.4.2 已按 v0.4.1 的方式发布（见 §4aa ⑩）。`release.yml` 由 `v*` tag 触发，会在发布步骤用云端构建的产物覆盖手动上传的同名附件，并多传 `SHA256SUMS-<版本>.txt`、在正文后追加自动生成的说明，所以每次这样发布都得手动取消它（v0.3.2、v0.4.2 都是如此）。后续二选一：让云端工作流成为唯一发布路径（用它构建的产物和校验文件），或把它的发布步骤改成只在手动触发时执行。
 - **代码签名**：产物未签名，Windows SmartScreen 首次运行会有提示。需要证书才能消除。

@@ -65,6 +65,8 @@ const WAKE_MIN_MS = 18_000;
 const WAKE_SPREAD_MS = 12_000;
 /** a blink that could not play is retried this soon, not a full interval later */
 const BLINK_RETRY_MS = 2_000;
+/** after a pomodoro or reminder line, the cat's own small talk waits this long */
+const CHATTER_HOLD_MS = 60_000;
 
 const NATURAL_TIMING: Record<NaturalFrequency, { first: number; firstJitter: number; next: number; nextJitter: number }> = {
   low: { first: 22_000, firstJitter: 8_000, next: 75_000, nextJitter: 45_000 },
@@ -82,6 +84,11 @@ export class IdleScheduler<Timer = unknown> {
   private running = true;
   private pausedAt: number | null = null;
   private settings: IdleSettings | null = null;
+  /** a focus session is on: the cat keeps quiet */
+  private focusMode = false;
+  private chatterHoldUntil = Number.NEGATIVE_INFINITY;
+  /** when the armed chatter timer is due */
+  private chatterDueAt = Number.POSITIVE_INFINITY;
 
   constructor(
     private readonly host: IdleHost<Timer>,
@@ -110,6 +117,40 @@ export class IdleScheduler<Timer = unknown> {
     const now = this.host.now();
     this.lastActivity = now - ms;
     if (!this.running) this.pausedAt = now;
+  }
+
+  get focusing(): boolean {
+    return this.focusMode;
+  }
+
+  /**
+   * A focus session started or ended. While focusing the cat keeps quiet: the
+   * chatter and random-action timers are dropped and not re-armed, whatever
+   * the settings say, until the session ends.
+   */
+  setFocus(focusing: boolean): void {
+    if (this.focusMode === focusing) return;
+    this.focusMode = focusing;
+    if (focusing) {
+      this.dismiss(this.chatterTimer);
+      this.chatterTimer = null;
+      this.dismiss(this.naturalTimer);
+      this.naturalTimer = null;
+      return;
+    }
+    this.armChatter();
+    this.armNatural(false);
+  }
+
+  /** A pomodoro or reminder line was just shown; the small talk waits a while. */
+  noteCompanionCue(): void {
+    const now = this.host.now();
+    this.chatterHoldUntil = now + CHATTER_HOLD_MS;
+    // A chatter that is already on its way and would land inside that while is
+    // pushed to just after it, so two bubbles never follow hard on each other.
+    if (this.chatterTimer !== null && this.chatterDueAt <= this.chatterHoldUntil + 1000) {
+      this.armChatter(this.chatterHoldUntil + 1000 - now);
+    }
   }
 
   /**
@@ -234,19 +275,28 @@ export class IdleScheduler<Timer = unknown> {
       !state.transient && !state.held;
   }
 
-  private armChatter(): void {
+  private armChatter(delay = this.chatterDelay()): void {
     this.dismiss(this.chatterTimer);
     this.chatterTimer = null;
+    this.chatterDueAt = Number.POSITIVE_INFINITY;
     const settings = this.settings;
     // Automated runs trigger exact lines through the test hook instead of waiting.
-    if (!this.running || !settings || this.options.testMode || !settings.randomChatter || !settings.bubblesEnabled) return;
+    if (!this.running || !settings || this.options.testMode || this.focusMode ||
+      !settings.randomChatter || !settings.bubblesEnabled) return;
+    this.chatterDueAt = this.host.now() + delay;
     this.chatterTimer = this.host.setTimer(() => {
       this.chatterTimer = null;
       if (!this.running) return;
       const state = this.host.state();
       if (this.canDoIdleAction(state)) this.host.chatter();
       this.armChatter();
-    }, CHATTER_MIN_MS + this.host.random() * CHATTER_SPREAD_MS);
+    }, delay);
+  }
+
+  /** the usual 3-5 minutes, but never before a companion line has had its moment */
+  private chatterDelay(): number {
+    const delay = CHATTER_MIN_MS + this.host.random() * CHATTER_SPREAD_MS;
+    return Math.max(delay, this.chatterHoldUntil - this.host.now() + 1000);
   }
 
   private armNatural(first: boolean): void {
@@ -255,7 +305,7 @@ export class IdleScheduler<Timer = unknown> {
     const settings = this.settings;
     // The random schedule is off in automated runs and when the user opts out;
     // explicit previews go through their own path and need no timer.
-    if (!this.running || !settings || this.options.testMode || !settings.naturalEnabled) return;
+    if (!this.running || !settings || this.options.testMode || this.focusMode || !settings.naturalEnabled) return;
     const timing = NATURAL_TIMING[settings.naturalFrequency];
     const delay = first
       ? timing.first + this.host.random() * timing.firstJitter

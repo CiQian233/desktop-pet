@@ -30,12 +30,26 @@ import {
   type Point,
   type Rectangle,
 } from 'electron';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, truncateSync } from 'node:fs';
+import { appendFileSync, existsSync, statSync, truncateSync } from 'node:fs';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 
-import { ConfigStore, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
-import type { FrameInfo, PluginOption, SettingsState } from '../shared/ipc';
+import { ConfigStore, COAT_LABELS, PET_COATS, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
+import {
+  CompanionScheduler,
+  formatCountdown,
+  type CompanionEnvironment,
+  type CompanionEvent,
+  type CompanionSettings,
+} from './companion-core';
+import { decidePresence, reasonHidesWindow, type ForegroundReport, type PresenceReason } from './fullscreen-policy';
+import { FullscreenWatch, windowsPowerShellPath } from './fullscreen-watch';
+import type {
+  CompanionAction,
+  CompanionSnapshot,
+  FrameInfo,
+  SettingsState,
+} from '../shared/ipc';
 import type { ProbeContext, SmokeDiag } from './test-probe';
 
 const APP_DIR = app.getAppPath();
@@ -43,6 +57,18 @@ const IS_PACKED = app.isPackaged;
 const RENDERER_HTML = join(APP_DIR, 'dist', 'renderer', 'renderer', 'index.html');
 const SETTINGS_HTML = join(APP_DIR, 'dist', 'renderer', 'settings', 'index.html');
 const BUBBLE_HTML = join(APP_DIR, 'dist', 'renderer', 'bubble', 'index.html');
+/**
+ * The full-screen detector's helper script. It has to be a real file for
+ * PowerShell to run, so it sits next to the other scripts while developing and
+ * is shipped unpacked (package.json "extraResources") when packaged. There the
+ * destination has to be spelled out as the whole file path: a single file whose
+ * "to" is a bare folder is written as a file of that name instead, and the
+ * switch would silently stay off. The full-screen case of the behaviour matrix,
+ * run against the packaged exe, starts the real helper and so notices.
+ */
+const FULLSCREEN_PROBE_SCRIPT = IS_PACKED
+  ? join(process.resourcesPath, 'probes', 'fullscreen-probe.ps1')
+  : join(APP_DIR, 'scripts', 'fullscreen-probe.ps1');
 
 // Keep the userData directory identical between `electron .` and the packaged
 // exe, otherwise dev runs and installed runs would keep separate configs (and
@@ -148,6 +174,9 @@ let bubblePending: { name: string; text: string; kind: string; period: string } 
 let lastBubblePlacement: { placement: 'above' | 'below'; tailX: number } | null = null;
 let tray: Tray | null = null;
 const TRAY_TOOLTIP = '桌宠猫咪 · 左键摸头 / 右键菜单';
+/** an error worth showing in the tray until it is cleared again */
+let trayNotice: string | null = null;
+let lastTrayTooltip = TRAY_TOOLTIP;
 let windowOrigin = { x: 0, y: 0 };
 let latestShape: Rectangle[] = [];
 let shapeVersion = 0;
@@ -169,13 +198,9 @@ let autoDisplayId: number | null = null;
 const MAX_UNCAUGHT_PER_MINUTE = 6;
 const uncaught = { windowStart: 0, count: 0, quietTimer: null as NodeJS.Timeout | null };
 /** the tray does not exist yet during boot and is gone during shutdown */
-const setTrayTooltip = (text: string): void => {
-  if (quitting || !tray || tray.isDestroyed()) return;
-  try {
-    tray.setToolTip(text);
-  } catch {
-    /* it went away between the check and the call; a tooltip is not worth another exception */
-  }
+const setTrayNotice = (text: string | null): void => {
+  trayNotice = text;
+  refreshTrayTooltip();
 };
 process.on('uncaughtException', (err) => {
   const now = Date.now();
@@ -190,11 +215,11 @@ process.on('uncaughtException', (err) => {
     return;
   }
   writeLog('uncaught', [err]);
-  setTrayTooltip('CalicoPet 发生错误，详情见用户目录中的 pet.log');
+  setTrayNotice('CalicoPet 发生错误，详情见用户目录中的 pet.log');
   if (uncaught.quietTimer) clearTimeout(uncaught.quietTimer);
   uncaught.quietTimer = setTimeout(() => {
     uncaught.quietTimer = null;
-    setTrayTooltip(TRAY_TOOLTIP);
+    setTrayNotice(null);
   }, 60_000);
 });
 process.on('unhandledRejection', (reason) => {
@@ -391,7 +416,10 @@ function createWindow(): void {
   // no input gymnastics needed any more: the window IS the cat
   win.setIgnoreMouseEvents(false);
 
-  win.once('ready-to-show', () => win?.showInactive());
+  // A pet that must not be on screen right now stays hidden until that changes.
+  win.once('ready-to-show', () => {
+    if (!reasonHidesWindow(presenceReason)) win?.showInactive();
+  });
   // Alt+F4 while the cat happens to be the active window, or any other stray
   // close, must not take the pet down. Quitting goes through app.quit() (the
   // tray and context menus), which sets `quitting` in before-quit first.
@@ -449,6 +477,11 @@ function createWindow(): void {
 
   win.webContents.on('render-process-gone', (_e, details) => {
     console.error('[main] renderer gone:', details.reason);
+    // whatever it was holding has been put down, and it will not say so itself
+    if (petHeld) {
+      petHeld = false;
+      companion.setEnvironment(companionEnvironment());
+    }
     if (quitting || details.reason === 'clean-exit') return;
     if (SMOKE_MS > 0 && TEST_PROBE !== 'recovery') return;
     const now = Date.now();
@@ -617,56 +650,53 @@ function showPetBubble(payload: { name?: unknown; text?: unknown; kind?: unknown
 // settings centre
 // ---------------------------------------------------------------------------
 
-function pluginsDirectory(): string {
-  return IS_PACKED ? join(process.resourcesPath, 'plugins') : join(APP_DIR, 'plugins');
-}
-
-let cachedPlugins: PluginOption[] | null = null;
-
-function scanPlugins(): PluginOption[] {
-  try {
-    cachedPlugins = readdirSync(pluginsDirectory(), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => ({
-        name: entry.name,
-        hasManifest: existsSync(join(pluginsDirectory(), entry.name, 'manifest.json')),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  } catch {
-    // A missing plugin directory is an empty state, not a settings failure.
-    cachedPlugins = [];
-  }
-  return cachedPlugins;
-}
-
-function settingsState(refreshPlugins = false): SettingsState {
-  const plugins = refreshPlugins || cachedPlugins === null ? scanPlugins() : cachedPlugins;
+function settingsState(): SettingsState {
   const current = displays();
   return {
     config: store.all(),
     version: app.getVersion(),
     hidden: manuallyHidden,
+    autoHidden: presenceReason === 'fullscreen',
+    fullscreenWatch: fullscreenWatch?.polling === true,
     displays: current.list.map((display) => ({
       id: display.id,
       width: display.workArea.width,
       height: display.workArea.height,
       primary: display.id === current.primary.id,
     })),
-    plugins,
   };
 }
 
-function sendSettingsState(refreshPlugins = false): void {
-  if (settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.webContents.send('settings:state', settingsState(refreshPlugins));
+function settingsOpen(): boolean {
+  return !!settingsWin && !settingsWin.isDestroyed();
+}
+
+function sendSettingsState(): void {
+  if (settingsOpen()) {
+    settingsWin?.webContents.send('settings:state', settingsState());
   }
 }
 
+/** the timers alone, pushed without re-rendering the whole settings page */
+function sendCompanionState(): void {
+  if (settingsOpen()) settingsWin?.webContents.send('settings:companion', companion.snapshot());
+}
+
 function openSettingsWindow(): BrowserWindow {
+  // An automated run is started from a background shell while somebody may be
+  // typing in another program. Its settings window is driven through script,
+  // never through the keyboard or mouse, so it is shown without being activated
+  // and lets real clicks through to whatever is underneath. A window opened by
+  // the user behaves as any other: it comes to the front and takes the keyboard.
+  const automated = isTestMode();
   if (settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.show();
-    settingsWin.focus();
-    sendSettingsState(true);
+    if (automated) settingsWin.showInactive();
+    else {
+      settingsWin.show();
+      settingsWin.focus();
+    }
+    sendSettingsState();
+    syncCompanionTicker();
     return settingsWin;
   }
   const themeBg = store.all().settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef';
@@ -689,16 +719,22 @@ function openSettingsWindow(): BrowserWindow {
     },
   });
   settingsWin = created;
-  created.once('ready-to-show', () => created.show());
+  created.once('ready-to-show', () => {
+    if (automated) created.showInactive();
+    else created.show();
+  });
+  if (automated) created.setIgnoreMouseEvents(true);
   created.on('closed', () => {
     if (settingsWin === created) settingsWin = null;
-    cachedPlugins = null;
+    // nothing is displayed on the page any more: the once-a-second push can rest
+    syncCompanionTicker();
   });
   created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   created.webContents.on('will-navigate', (event, url) => {
     if (url !== created.webContents.getURL()) event.preventDefault();
   });
-  created.webContents.on('did-finish-load', () => sendSettingsState(true));
+  created.webContents.on('did-finish-load', () => sendSettingsState());
+  syncCompanionTicker();
   void created.loadFile(SETTINGS_HTML).catch((err) => {
     console.error('[settings] failed to load:', err);
   });
@@ -716,6 +752,7 @@ function frameInfo(): FrameInfo {
     version: app.getVersion(),
     activityActive,
     powerSaving,
+    focusActive: companion ? companion.snapshot().pomodoro.phase === 'focus' && !companion.snapshot().pomodoro.paused : false,
     /** test hooks are installed only for automated runs, never in normal use */
     testMode: isTestMode(),
     forceGreet: process.env.PET_NATURAL_STARTUP === '1',
@@ -782,15 +819,257 @@ function applyConfig(previous: PetConfig, cfg: PetConfig, part: Partial<PetConfi
     }
   }
   if (!cfg.bubblesEnabled || cfg.paused) hideBubble();
-  if (previous.settingsTheme !== cfg.settingsTheme && settingsWin && !settingsWin.isDestroyed()) {
-    settingsWin.setBackgroundColor(cfg.settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef');
+  if (!cfg.autoHideFullscreen) {
+    // the switch went off: whatever the detector last saw no longer hides the pet
+    fullscreenCovering = false;
+    fullscreenWatch?.forget();
   }
-  tray?.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+  if (companionSettingsChanged(previous, cfg)) companion.applySettings(companionSettingsOf(cfg));
+  if (previous.settingsTheme !== cfg.settingsTheme && settingsOpen()) {
+    settingsWin?.setBackgroundColor(cfg.settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef');
+  }
+  refreshTrayMenu();
   sendSettingsState();
+  // pausing, turning bubbles off or flipping the auto-hide switch each change
+  // whether the pet is on screen and whether a reminder may be shown
+  syncActivity();
   // Idempotent, and only relevant when mode or paused changed; keeping the call
   // unconditional here avoids duplicating the eligibility rules in two places.
   syncCursorPolling();
   refreshPowerSaving();
+}
+
+// ---------------------------------------------------------------------------
+// Presence
+//
+// One place decides whether the pet is on screen and animating. The rules are
+// pure and unit-tested (fullscreen-policy.ts); this section feeds them the
+// current flags and acts on the answer. Hiding here is a runtime state: it
+// never touches the persisted pause setting, and "hidden by the user" is a
+// separate runtime flag from "hidden by a full-screen app", so ending the
+// full-screen app never brings back a cat the user hid on purpose.
+// ---------------------------------------------------------------------------
+
+let manuallyHidden = false;
+let screenLocked = false;
+let systemSuspended = false;
+let activityActive = true;
+let powerSaving = false;
+/** why the pet is (or was last) off screen */
+let presenceReason: PresenceReason = 'visible';
+/** a full-screen app covers the display the pet lives on */
+let fullscreenCovering = false;
+/** the renderer reported that the pointer is carrying the cat */
+let petHeld = false;
+let fullscreenWatch: FullscreenWatch | null = null;
+/** the last few detector answers, for the probe and the log */
+const fullscreenSamples: ForegroundReport[] = [];
+/** every detector answer since boot, including the ones the ring buffer dropped */
+let fullscreenSampleCount = 0;
+
+function companionSettingsOf(cfg: PetConfig): CompanionSettings {
+  return {
+    pomodoroFocusMinutes: cfg.pomodoroFocusMinutes,
+    pomodoroBreakMinutes: cfg.pomodoroBreakMinutes,
+    pomodoroAutoNext: cfg.pomodoroAutoNext,
+    breakReminderEnabled: cfg.breakReminderEnabled,
+    breakReminderMinutes: cfg.breakReminderMinutes,
+  };
+}
+
+function companionSettingsChanged(previous: PetConfig, next: PetConfig): boolean {
+  return previous.pomodoroFocusMinutes !== next.pomodoroFocusMinutes ||
+    previous.pomodoroBreakMinutes !== next.pomodoroBreakMinutes ||
+    previous.pomodoroAutoNext !== next.pomodoroAutoNext ||
+    previous.breakReminderEnabled !== next.breakReminderEnabled ||
+    previous.breakReminderMinutes !== next.breakReminderMinutes;
+}
+
+function companionEnvironment(): CompanionEnvironment {
+  const cfg = store.all();
+  return {
+    screenLocked,
+    systemSuspended,
+    manuallyHidden,
+    autoHidden: presenceReason === 'fullscreen',
+    paused: cfg.paused,
+    bubblesEnabled: cfg.bubblesEnabled,
+    held: petHeld,
+  };
+}
+
+function syncActivity(): void {
+  const decision = decidePresence({
+    manuallyHidden,
+    screenLocked,
+    systemSuspended,
+    autoHideEnabled: store.all().autoHideFullscreen,
+    fullscreenCovering,
+  });
+  syncFullscreenWatch(decision.polling);
+  // a hidden cat cannot be mid-drag; the renderer's "put down" may never arrive
+  if (!decision.visible && petHeld) petHeld = false;
+  if (decision.reason !== presenceReason) {
+    const wasHidden = reasonHidesWindow(presenceReason);
+    presenceReason = decision.reason;
+    if (win && !win.isDestroyed() && reasonHidesWindow(decision.reason) !== wasHidden) {
+      if (wasHidden) win.showInactive();
+      else win.hide();
+    }
+    activityActive = decision.visible;
+    if (!activityActive) hideBubble();
+    if (win && !win.isDestroyed()) win.webContents.send('pet:activity', activityActive);
+    syncCursorPolling();
+    refreshTrayMenu();
+    refreshTrayTooltip();
+    sendSettingsState();
+  }
+  // Last, and in every case: the reminder rules read the flags set above, and a
+  // reminder this releases (one that waited for the cat to come back) must find
+  // the cat back already, or it would be handed over and dropped in one step.
+  companion.setEnvironment(companionEnvironment());
+}
+
+/**
+ * The detector only runs while it can matter. Automated runs boot dozens of
+ * isolated instances; only the probe that exercises the detector starts a
+ * helper, so no matrix case leaves one behind.
+ */
+function syncFullscreenWatch(shouldPoll: boolean): void {
+  if (!shouldPoll) {
+    fullscreenWatch?.stop();
+    return;
+  }
+  if (!fullscreenWatch) {
+    if (SMOKE_MS > 0 && TEST_PROBE !== 'fullscreen') return;
+    fullscreenWatch = createFullscreenWatch();
+  }
+  fullscreenWatch.start();
+}
+
+function createFullscreenWatch(): FullscreenWatch {
+  return new FullscreenWatch({
+    petWindow: () => win,
+    appPid: process.pid,
+    probeScript: FULLSCREEN_PROBE_SCRIPT,
+    powershellPath: windowsPowerShellPath(),
+    onSample: (report) => {
+      fullscreenSamples.push(report);
+      fullscreenSampleCount++;
+      if (fullscreenSamples.length > 6) fullscreenSamples.shift();
+    },
+    onChange: (covering) => {
+      console.log(`[fullscreen] ${covering ? 'a full-screen app is covering the pet display' : 'the pet display is free again'}`);
+      fullscreenCovering = covering;
+      syncActivity();
+    },
+    log: (message) => console.log(`[fullscreen] ${message}`),
+  });
+}
+
+function togglePetVisibility(): void {
+  manuallyHidden = !manuallyHidden;
+  syncActivity();
+}
+
+// ---------------------------------------------------------------------------
+// Companion timers: the pomodoro and the sedentary / water reminders
+//
+// The rules live in companion-core.ts and are unit-tested on a fake clock;
+// this section wires them to the tray, the settings page and the pet. The main
+// process owns the timers so that they survive a renderer reload and can drive
+// the tray; the renderer owns the performance (which animation, which line).
+// ---------------------------------------------------------------------------
+
+let companion: CompanionScheduler<NodeJS.Timeout>;
+let companionTicker: NodeJS.Timeout | null = null;
+/** what the tray menu's status line last said, so it is rebuilt once a minute */
+let lastMenuTimerLabel = '';
+
+const companionHost = {
+  now: () => Date.now(),
+  setTimer: (callback: () => void, ms: number): NodeJS.Timeout => setTimeout(callback, ms),
+  clearTimer: (timer: NodeJS.Timeout): void => clearTimeout(timer),
+};
+
+function companionAction(action: CompanionAction): CompanionSnapshot {
+  if (action === 'start') companion.start();
+  else if (action === 'pause') companion.pause();
+  else if (action === 'resume') companion.resume();
+  else companion.reset();
+  return companion.snapshot();
+}
+
+function onCompanionEvent(event: CompanionEvent): void {
+  if (event.type === 'cue') {
+    console.log(`[companion] cue ${event.cue}`);
+    // A cue is only handed over once the cat can be seen. The renderer still
+    // checks that it is not mid-drag, and queues what it cannot play at once.
+    if (win && !win.isDestroyed() && activityActive) win.webContents.send('pet:cue', event.cue);
+    return;
+  }
+  console.log(`[companion] pomodoro ${event.phase}${event.paused ? ' (paused)' : ''}`);
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('pet:companion', { phase: event.phase, paused: event.paused });
+  }
+  refreshTrayMenu();
+  refreshTrayTooltip();
+  sendCompanionState();
+  syncCompanionTicker();
+}
+
+/** "专注中 18:42" or "已暂停 · 休息中 03:05"; empty with no session */
+function pomodoroLabel(): string {
+  const state = companion.snapshot().pomodoro;
+  if (state.phase === 'idle') return '';
+  const phase = state.phase === 'focus' ? '专注中' : '休息中';
+  return state.paused ? `已暂停 · ${phase} ${formatCountdown(state.remainingMs)}` : `${phase} ${formatCountdown(state.remainingMs)}`;
+}
+
+/** the tray tooltip: the base hint, plus whatever is worth knowing right now */
+function refreshTrayTooltip(): void {
+  if (quitting || !tray || tray.isDestroyed()) return;
+  const parts: string[] = [];
+  if (trayNotice) {
+    parts.push(trayNotice);
+  } else {
+    if (presenceReason === 'fullscreen') parts.push('全屏应用运行中 · 桌宠已自动隐藏');
+    const timer = pomodoroLabel();
+    if (timer) parts.push(`番茄钟：${timer}`);
+    parts.push('左键摸头 / 右键菜单');
+  }
+  lastTrayTooltip = `桌宠猫咪 · ${parts.join(' · ')}`;
+  try {
+    tray.setToolTip(lastTrayTooltip);
+  } catch {
+    /* it went away between the check and the call; a tooltip is not worth another exception */
+  }
+}
+
+/** once a second while a session runs, and while the settings page is open */
+function syncCompanionTicker(): void {
+  const needed = !quitting && (companion?.snapshot().pomodoro.phase !== 'idle' || settingsOpen());
+  if (needed && companionTicker === null) {
+    companionTicker = setInterval(companionTick, 1000);
+  } else if (!needed && companionTicker !== null) {
+    clearInterval(companionTicker);
+    companionTicker = null;
+  }
+}
+
+function companionTick(): void {
+  // the deadline timer normally crosses a boundary; this is the safety net for
+  // a timer that a time jump or a suspended machine left behind
+  companion.evaluate();
+  refreshTrayTooltip();
+  if (settingsOpen()) sendCompanionState();
+  // the tray menu is a snapshot, so it only needs rebuilding when its line changes
+  const state = companion.snapshot().pomodoro;
+  const label = `${state.phase}|${state.paused}|${Math.ceil(state.remainingMs / 60_000)}`;
+  if (label !== lastMenuTimerLabel) {
+    lastMenuTimerLabel = label;
+    refreshTrayMenu();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -841,34 +1120,8 @@ function syncCursorPolling(): void {
   }
 }
 
-// Background activity is separate from the user's persisted pause setting. A
-// hidden/locked/sleeping desktop must stop timers without changing cfg.paused.
-let manuallyHidden = false;
-let screenLocked = false;
-let systemSuspended = false;
-let activityActive = true;
-let powerSaving = false;
-
-function syncActivity(): void {
-  const next = !manuallyHidden && !screenLocked && !systemSuspended;
-  if (next === activityActive) return;
-  activityActive = next;
-  if (!next) hideBubble();
-  if (win && !win.isDestroyed()) win.webContents.send('pet:activity', next);
-  syncCursorPolling();
-}
-
 function refreshTrayMenu(): void {
   tray?.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
-}
-
-function togglePetVisibility(): void {
-  manuallyHidden = !manuallyHidden;
-  syncActivity();
-  if (manuallyHidden) win?.hide();
-  else win?.showInactive();
-  refreshTrayMenu();
-  sendSettingsState();
 }
 
 function applyPowerSaving(enabled: boolean): void {
@@ -940,9 +1193,42 @@ function trayImage(): Electron.NativeImage {
 
 function buildMenuTemplate(): MenuItemConstructorOptions[] {
   const cfg = store.all();
+  const pomodoro = companion.snapshot().pomodoro;
+  const timerStatus = pomodoro.phase === 'idle'
+    ? '番茄钟：未开始'
+    : `番茄钟：${pomodoroLabel()}`;
+  const timerControl: MenuItemConstructorOptions = pomodoro.phase === 'idle'
+    ? { label: '开始专注', click: () => companionAction('start') }
+    : pomodoro.paused
+      ? { label: '继续计时', click: () => companionAction('resume') }
+      : { label: '暂停计时', click: () => companionAction('pause') };
   return [
     { label: cfg.paused ? '继续动作' : '暂停动作', click: () => togglePaused() },
     { label: manuallyHidden ? '显示桌宠' : '隐藏桌宠', click: () => togglePetVisibility() },
+    // say so, because "隐藏桌宠" above reads as if the user had hidden it
+    ...(presenceReason === 'fullscreen'
+      ? [{ label: '全屏应用运行中 · 已自动隐藏', enabled: false } as MenuItemConstructorOptions]
+      : []),
+    { type: 'separator' },
+    {
+      label: '猫咪花色',
+      submenu: PET_COATS.map((coat) => ({
+        label: COAT_LABELS[coat],
+        type: 'radio' as const,
+        checked: cfg.coat === coat,
+        click: () => {
+          if (store.all().coat !== coat) patch({ coat });
+        },
+      })),
+    },
+    {
+      label: '番茄钟',
+      submenu: [
+        { label: timerStatus, enabled: false },
+        timerControl,
+        { label: '重置', enabled: pomodoro.phase !== 'idle', click: () => companionAction('reset') },
+      ],
+    },
     { type: 'separator' },
     { label: '设置中心…', click: () => openSettingsWindow() },
     { type: 'separator' },
@@ -1084,7 +1370,7 @@ function registerIpc(): void {
     const now = Date.now();
     if (now - lastRendererBootFailureAt > 60_000) rendererBootFailures = 0;
     if (rendererBootFailures >= 2) {
-      setTrayTooltip('CalicoPet 启动失败，请查看用户目录中的 pet.log');
+      setTrayNotice('CalicoPet 启动失败，请查看用户目录中的 pet.log');
       return;
     }
     rendererBootFailures++;
@@ -1136,7 +1422,7 @@ function registerIpc(): void {
 
   ipcMain.handle('settings:get-state', (e) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
-    return settingsState(true);
+    return settingsState();
   });
   ipcMain.handle('settings:update', (e, part: Partial<PetConfig>) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
@@ -1166,12 +1452,16 @@ function registerIpc(): void {
   ipcMain.on('settings:toggle-hidden', (e) => {
     if (isWindowSender(e, settingsWin)) togglePetVisibility();
   });
-  ipcMain.handle('settings:open-plugins', async (e) => {
+  ipcMain.handle('settings:get-companion', (e) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
-    const directory = pluginsDirectory();
-    mkdirSync(directory, { recursive: true });
-    sendSettingsState(true);
-    return shell.openPath(directory);
+    return companion.snapshot();
+  });
+  ipcMain.handle('settings:companion', (e, action: CompanionAction) => {
+    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (action !== 'start' && action !== 'pause' && action !== 'resume' && action !== 'reset') {
+      throw new Error('未知的番茄钟操作');
+    }
+    return companionAction(action);
   });
   ipcMain.handle('settings:open-repository', async (e) => {
     if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
@@ -1201,6 +1491,13 @@ function registerIpc(): void {
 
   ipcMain.on('pet:bubble', (e, payload: { name?: unknown; text?: unknown; kind?: unknown; period?: unknown }) => {
     if (isWindowSender(e, win)) showPetBubble(payload);
+  });
+
+  /** the pointer picked the cat up or put it down: a reminder waits for that */
+  ipcMain.on('pet:held', (e, held: unknown) => {
+    if (!isWindowSender(e, win)) return;
+    petHeld = held === true;
+    companion.setEnvironment(companionEnvironment());
   });
 
   ipcMain.on('app:quit', (e) => {
@@ -1268,6 +1565,32 @@ function createProbeContext(): ProbeContext {
     naturalActionKeys: NATURAL_ACTION_KEYS,
     testProbe: TEST_PROBE,
     logFile: LOG_FILE,
+    // v1.1: the companion timers and the full-screen auto-hide
+    companion: {
+      snapshot: () => companion.snapshot(),
+      action: companionAction,
+      advance: (ms) => companion.advance(ms),
+      pendingCue: () => companion.pendingCue,
+    },
+    fullscreen: {
+      simulate: (hit) => fullscreenWatch?.simulate(hit),
+      unsimulate: () => fullscreenWatch?.unsimulate(),
+      covering: () => fullscreenCovering,
+      polling: () => fullscreenWatch?.polling === true,
+      helperPid: () => fullscreenWatch?.helperPid ?? null,
+      lastHelperPid: () => fullscreenWatch?.lastHelper ?? null,
+      helperAlive: () => fullscreenWatch?.helperAlive() ?? false,
+      whenHelperGone: () => (fullscreenWatch ? fullscreenWatch.whenHelperGone() : Promise.resolve()),
+      samples: () => fullscreenSamples.map((sample) => ({ ...sample })),
+      sampleCount: () => fullscreenSampleCount,
+    },
+    presence: {
+      reason: () => presenceReason,
+      activityActive: () => activityActive,
+      refresh: syncActivity,
+      trayTooltip: () => lastTrayTooltip,
+    },
+    menuTemplate: buildMenuTemplate,
   };
 }
 
@@ -1328,7 +1651,8 @@ if (!gotLock) {
     if (!win) createWindow();
     manuallyHidden = false;
     syncActivity();
-    win?.showInactive();
+    // a second launch must not put the cat over a full-screen app either
+    if (!reasonHidesWindow(presenceReason)) win?.showInactive();
     win?.webContents.send('pet:pat');
     refreshTrayMenu();
   });
@@ -1342,6 +1666,13 @@ if (!gotLock) {
       clearInterval(cursorTimer);
       cursorTimer = null;
     }
+    if (companionTicker) {
+      clearInterval(companionTicker);
+      companionTicker = null;
+    }
+    companion?.dispose();
+    // closing the helper's stdin is what makes it exit; nothing waits for that here
+    fullscreenWatch?.stop();
   });
 
   app.whenReady().then(() => {
@@ -1354,10 +1685,19 @@ if (!gotLock) {
       console.log('[main] smoke run: config reset to defaults', JSON.stringify(TEST_CONFIG));
     }
     if (!autostartMatches(store.all().autostart)) applyAutostart(store.all().autostart);
+    // before the first window and IPC: the reminder rules read the flags these set up
+    companion = new CompanionScheduler<NodeJS.Timeout>(
+      companionHost,
+      companionSettingsOf(store.all()),
+      companionEnvironment(),
+    );
+    companion.setListener(onCompanionEvent);
     registerIpc();
     createWindow();
     createTray();
     refreshPowerSaving();
+    // settle the initial state: an app that starts on a locked desktop must not animate
+    syncActivity();
 
     powerMonitor.on('on-battery', refreshPowerSaving);
     powerMonitor.on('on-ac', refreshPowerSaving);

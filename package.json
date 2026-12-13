@@ -1,6 +1,6 @@
 {
   "name": "desktop-pet",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "像素风桌面宠物 · 以我家三花猫为形象基底",
   "main": "dist/main/main.js",
@@ -20,7 +20,7 @@
     "smoke": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/smoke.ps1",
     "verify": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/verify-behaviour.ps1",
     "test:unit": "npm run build && npm run test:unit:only",
-    "test:unit:only": "node --test scripts/config-core.test.mjs scripts/controller.test.mjs scripts/animator.test.mjs scripts/dialogue.test.mjs scripts/idle-scheduler.test.mjs",
+    "test:unit:only": "node --test scripts/config-core.test.mjs scripts/coats.test.mjs scripts/fullscreen-policy.test.mjs scripts/companion-core.test.mjs scripts/controller.test.mjs scripts/animator.test.mjs scripts/dialogue.test.mjs scripts/idle-scheduler.test.mjs",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
     "build": "npm run check:text && npm run sync:assets && npm run typecheck && node scripts/fix-esm-imports.mjs",
     "watch": "npm run build && node scripts/watch-types.mjs",
@@ -69,11 +69,8 @@
     ],
     "extraResources": [
       {
-        "from": "plugins",
-        "to": "plugins",
-        "filter": [
-          "**/*"
-        ]
+        "from": "scripts/fullscreen-probe.ps1",
+        "to": "probes/fullscreen-probe.ps1"
       }
     ],
     "win": {

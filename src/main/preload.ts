@@ -24,6 +24,9 @@ const bridge: PetBridge = {
   onActivity: (cb) => ipcRenderer.on('pet:activity', (_e, active) => cb(Boolean(active))),
   onPowerSaving: (cb) => ipcRenderer.on('pet:powerSaving', (_e, enabled) => cb(Boolean(enabled))),
   onNaturalPreview: (cb) => ipcRenderer.on('pet:previewNatural', (_e, key) => cb(String(key))),
+  setHeld: (held) => ipcRenderer.send('pet:held', held),
+  onCompanion: (cb) => ipcRenderer.on('pet:companion', (_e, state) => cb(state)),
+  onCue: (cb) => ipcRenderer.on('pet:cue', (_e, cue) => cb(cue)),
 };
 
 contextBridge.exposeInMainWorld('pet', bridge);
