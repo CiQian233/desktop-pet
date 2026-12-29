@@ -337,6 +337,7 @@
               <div class="pomodoro-clock">
                 <strong id="pomodoro-time" role="timer" aria-live="off">25:00</strong>
                 <span id="pomodoro-caption">专注 25 分钟 · 休息 5 分钟</span>
+                <span id="pomodoro-completed" class="pomodoro-completed">本次已完成 0 轮</span>
               </div>
               <div class="pomodoro-actions">
                 <button id="pomodoro-primary" class="secondary" type="button">开始专注</button>
@@ -395,18 +396,19 @@
               <span>久坐与喝水陪伴提醒<small>久坐和喝水交替提醒，用动作与气泡呈现</small></span>
               <input id="setting-break-enabled" class="switch-input" type="checkbox" role="switch">
             </label>
-            <div class="field">
-              <span><label for="setting-break-minutes">提醒间隔</label><small>两次提醒之间的使用时长</small></span>
-              <div class="field-control">
+            <div class="field duration-field">
+              <span><label for="setting-break-minutes-input">提醒间隔</label><small>10–180 分钟，也可点常用值</small></span>
+              <div class="duration-control">
                 <select id="setting-break-minutes" class="sr-select" tabindex="-1" aria-hidden="true">
                   <option value="30">30</option>
                   <option value="45">45</option>
                   <option value="60">60</option>
                 </select>
+                <input id="setting-break-minutes-input" class="text-input num-input" type="number" min="10" max="180" step="1" inputmode="numeric">
                 <div class="seg" role="radiogroup" aria-label="提醒间隔">
-                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="30">30 分钟</button>
-                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="45">45 分钟</button>
-                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="60">60 分钟</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="30">30</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="45">45</button>
+                  <button type="button" role="radio" aria-checked="false" data-seg-for="setting-break-minutes" data-value="60">60</button>
                 </div>
               </div>
             </div>
@@ -421,38 +423,7 @@
               <h2><i class="card-dot blush" aria-hidden="true"></i>猫咪花色</h2>
               <span class="pill">22 色板实时重映射 · 不增加素材体积</span>
             </div>
-            <div id="coat-grid" class="coat-grid" role="radiogroup" aria-label="猫咪花色">
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="calico">
-                <span class="coat-art"><img data-coat-art="calico" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">三花</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="ginger">
-                <span class="coat-art"><img data-coat-art="ginger" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">橘猫</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="tuxedo">
-                <span class="coat-art"><img data-coat-art="tuxedo" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">奶牛</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="blue">
-                <span class="coat-art"><img data-coat-art="blue" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">蓝猫</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="siamese">
-                <span class="coat-art"><img data-coat-art="siamese" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">暹罗</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-              <button class="coat-option" type="button" role="radio" aria-checked="false" data-coat="black">
-                <span class="coat-art"><img data-coat-art="black" src="../renderer/sprites/frames/sit_0.png" alt=""></span>
-                <span class="coat-name">黑猫</span>
-                <span class="coat-swatches" aria-hidden="true"><i></i><i></i><i></i></span>
-              </button>
-            </div>
+            <div id="coat-grid" class="coat-grid" role="radiogroup" aria-label="猫咪花色"></div>
             <p class="pose-tip">切换即时生效，桌面、侧边栏舞台与图鉴同步换色。三花是原始画稿；其余花色由 22 色板逐像素映射得到，描边、眼睛高光与胡须保持原样。</p>
           </div>
 

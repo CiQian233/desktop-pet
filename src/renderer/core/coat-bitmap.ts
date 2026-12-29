@@ -35,11 +35,11 @@ export function recolor(source: CanvasImageSource, coat: PetCoat, width: number,
 
 /**
  * Recoloured frames, built the first time each (frame, coat) is asked for and
- * reused for every later pass of the animation. Keyed weakly on the decoded
- * image, so a reloaded atlas does not keep the old frames alive.
+ * reused for every later pass of the animation. Grouped by coat so switching
+ * coats can discard prior derived caches while WeakMap entries stay GC-safe.
  */
 export class CoatFrames {
-  private readonly cache = new WeakMap<HTMLImageElement, Map<PetCoat, HTMLCanvasElement>>();
+  private readonly cache = new Map<PetCoat, WeakMap<HTMLImageElement, HTMLCanvasElement>>();
   /** how many recoloured frames have been built so far (diagnostics) */
   built = 0;
 
@@ -51,18 +51,25 @@ export class CoatFrames {
   /** what to draw for `source` under `coat`: the image itself, or its recoloured copy */
   for(source: HTMLImageElement, coat: PetCoat): CanvasImageSource {
     if (coat === 'calico') return source;
-    let byCoat = this.cache.get(source);
-    if (!byCoat) {
-      byCoat = new Map();
-      this.cache.set(source, byCoat);
+    let byImage = this.cache.get(coat);
+    if (!byImage) {
+      byImage = new WeakMap();
+      this.cache.set(coat, byImage);
     }
-    let canvas = byCoat.get(coat);
+    let canvas = byImage.get(source);
     if (!canvas) {
       canvas = recolor(source, coat, this.width, this.height) as HTMLCanvasElement;
-      byCoat.set(coat, canvas);
+      byImage.set(source, canvas);
       this.built++;
     }
     return canvas;
+  }
+
+  /** Drop cached canvases for every coat other than `activeCoat` (`calico` drops all). */
+  keepOnly(activeCoat: PetCoat): void {
+    for (const coat of [...this.cache.keys()]) {
+      if (coat !== activeCoat) this.cache.delete(coat);
+    }
   }
 }
 

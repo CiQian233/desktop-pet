@@ -17,7 +17,7 @@
 import { copyFileSync, readFileSync, writeFileSync, unlinkSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
-const SOURCE = 'src/main/main.ts';
+const SOURCE = 'src/main/tray-menu.ts';
 const GUARD = 'scripts/check-text.mjs';
 
 function runGuard() {

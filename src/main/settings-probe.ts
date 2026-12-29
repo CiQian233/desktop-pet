@@ -282,14 +282,23 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
     change('setting-pomo-autonext');
     await wait(230);
     const reminder = document.getElementById('setting-break-enabled');
+    const reminderInput = document.getElementById('setting-break-minutes-input');
+    const completedText = document.getElementById('pomodoro-completed').textContent;
     reminder.checked = true;
     change('setting-break-enabled');
     await wait(260);
     const reminderOn = {
       stored: (await config()).breakReminderEnabled,
-      intervalEnabled: !document.getElementById('setting-break-minutes').disabled,
+      intervalEnabled: !document.getElementById('setting-break-minutes').disabled && !reminderInput.disabled,
       pill: document.getElementById('break-state-pill').textContent,
     };
+    await type(reminderInput, '20');
+    const reminderCustom = (await config()).breakReminderMinutes;
+    const reminderCustomLit = lit('setting-break-minutes');
+    await type(reminderInput, '5');
+    const reminderLow = (await config()).breakReminderMinutes;
+    await type(reminderInput, '300');
+    const reminderHigh = (await config()).breakReminderMinutes;
     document.querySelector('[data-seg-for="setting-break-minutes"][data-value="60"]').click();
     await wait(260);
     const reminderSixty = (await config()).breakReminderMinutes;
@@ -298,7 +307,7 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
     await wait(260);
     const reminderOff = {
       stored: (await config()).breakReminderEnabled,
-      intervalEnabled: !document.getElementById('setting-break-minutes').disabled,
+      intervalEnabled: !document.getElementById('setting-break-minutes').disabled && !reminderInput.disabled,
       pill: document.getElementById('break-state-pill').textContent,
     };
 
@@ -335,7 +344,7 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
       arrowNext, focusedAfterArrow, homeCoat,
       autoBefore, autoStored, autoRestored,
       focusThirty, focusThirtyLit, focusHigh, focusLow, focusPreset, breakLow, breakHigh, breakPreset, autoNextOn,
-      reminderOn, reminderSixty, reminderOff, cycle, layoutWide,
+      reminderOn, reminderCustom, reminderCustomLit, reminderLow, reminderHigh, reminderSixty, reminderOff, completedText, cycle, layoutWide,
     };
   })()`, true) as {
     focus: { atStart: boolean; atEnd: boolean };
@@ -350,8 +359,9 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
     focusThirty: number; focusThirtyLit: string[]; focusHigh: number; focusLow: number;
     focusPreset: [number, string, string[]]; breakLow: number; breakHigh: number; breakPreset: [number, string];
     autoNextOn: boolean;
-    reminderOn: { stored: boolean; intervalEnabled: boolean; pill: string }; reminderSixty: number;
-    reminderOff: { stored: boolean; intervalEnabled: boolean; pill: string };
+    reminderOn: { stored: boolean; intervalEnabled: boolean; pill: string }; reminderCustom: number;
+    reminderCustomLit: string[]; reminderLow: number; reminderHigh: number; reminderSixty: number;
+    reminderOff: { stored: boolean; intervalEnabled: boolean; pill: string }; completedText: string;
     cycle: Array<{ phase: string; paused: boolean; time: string; label: string; pill: string; primary: string; resetEnabled: boolean }>;
     layoutWide: LayoutRow[];
   };
@@ -518,8 +528,9 @@ export async function runSettingsProbe(context: SettingsProbeContext): Promise<R
       v11.breakLow === 1 && v11.breakHigh === 30 && v11.breakPreset[0] === 10 && v11.breakPreset[1] === '10',
     autoNextSwitch: v11.autoNextOn === true,
     reminderControls: v11.reminderOn.stored && v11.reminderOn.intervalEnabled && v11.reminderOn.pill.includes('每 45 分钟') &&
+      v11.reminderCustom === 20 && v11.reminderCustomLit.length === 0 && v11.reminderLow === 10 && v11.reminderHigh === 180 &&
       v11.reminderSixty === 60 && !v11.reminderOff.stored && !v11.reminderOff.intervalEnabled &&
-      v11.reminderOff.pill === '已关闭',
+      v11.reminderOff.pill === '已关闭' && v11.completedText.includes('本次已完成 0 轮'),
     sessionFromPage: v11.cycle.length === 4 &&
       v11.cycle[0].phase === 'focus' && !v11.cycle[0].paused && v11.cycle[0].pill === '专注中' &&
       v11.cycle[0].primary === '暂停计时' && v11.cycle[0].resetEnabled && v11.cycle[0].time === v11.cycle[0].label &&

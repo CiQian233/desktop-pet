@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   coerceConfig,
+  configsEqual,
   DEFAULT_CONFIG,
   loadConfigFile,
   saveConfigFile,
@@ -29,6 +30,7 @@ export class ConfigStore {
   private data: PetConfig = { ...DEFAULT_CONFIG };
   private saveTimer: NodeJS.Timeout | null = null;
   private readOnly = false;
+  private dirty = false;
 
   /** smoke runs must never touch the user's real config file */
   setReadOnly(value: boolean): void {
@@ -39,6 +41,7 @@ export class ConfigStore {
     const file = configPath();
     const result = loadConfigFile(file);
     this.data = result.data;
+    this.dirty = false;
     if (result.error) console.error('[config] read/recovery notice:', result.error);
     if (result.source === 'file') console.log(`[config] loaded ${file}`, JSON.stringify(this.data));
     else if (result.source === 'backup') console.warn(`[config] recovered from ${file}.bak`, JSON.stringify(this.data));
@@ -50,9 +53,12 @@ export class ConfigStore {
     return this.data;
   }
 
-  /** merge a partial update and schedule a debounced write */
+  /** merge a partial update and schedule a debounced write when anything changed */
   patch(part: Partial<PetConfig>): PetConfig {
-    this.data = coerceConfig({ ...this.data, ...part });
+    const next = coerceConfig({ ...this.data, ...part });
+    if (configsEqual(this.data, next)) return this.data;
+    this.data = next;
+    this.dirty = true;
     this.scheduleSave();
     return this.data;
   }
@@ -64,6 +70,7 @@ export class ConfigStore {
       this.saveTimer = null;
     }
     this.data = coerceConfig({ ...DEFAULT_CONFIG, ...part });
+    this.dirty = false;
     return this.data;
   }
 
@@ -77,14 +84,16 @@ export class ConfigStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    // Test-only fault injection. Keep it ahead of readOnly so isolated settings
-    // runs can verify the visible failure path without touching a real file.
+    // Test-only fault injection. Keep it ahead of readOnly and dirty so isolated
+    // settings runs can verify the visible failure path without touching a real file.
     if (process.env.PET_SMOKE_MS && process.env.PET_TEST_SAVE_FAILURE === '1') {
       return { ok: false, error: 'injected configuration save failure' };
     }
     if (this.readOnly) return { ok: true, readOnly: true };
+    if (!this.dirty) return { ok: true };
     try {
       saveConfigFile(configPath(), this.data);
+      this.dirty = false;
       return { ok: true };
     } catch (err) {
       console.error('[config] save failed:', err);

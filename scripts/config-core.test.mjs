@@ -241,3 +241,12 @@ test('the menus, the settings page and the intervals agree with each other', asy
   assert.ok(DEFAULT_CONFIG.pomodoroFocusMinutes >= core.POMODORO_FOCUS_RANGE.min);
   assert.ok(DEFAULT_CONFIG.pomodoroBreakMinutes <= core.POMODORO_BREAK_RANGE.max);
 });
+
+test('configsEqual compares all config fields structurally', () => {
+  const a = coerceConfig({});
+  const b = coerceConfig({ ...a });
+  assert.equal(core.configsEqual(a, b), true);
+  assert.equal(core.configsEqual(a, { ...b, x: 42 }), false);
+  assert.equal(core.configsEqual(a, { ...b, coat: 'blue' }), false);
+  assert.equal(core.configsEqual(a, { ...b, breakReminderMinutes: 60 }), false);
+});

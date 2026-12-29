@@ -30,8 +30,8 @@ import { join, relative } from 'node:path';
 
 const ROOT = process.cwd();
 const ROOTS = ['src', 'scripts', 'tools', 'docs'];
-const EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.ps1', '.py', '.json', '.html', '.css', '.md']);
-const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.ps1', '.py', '.html', '.css']);
+const EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.cs', '.ps1', '.py', '.json', '.html', '.css', '.md']);
+const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.cs', '.ps1', '.py', '.html', '.css']);
 const SKIP = new Set(['node_modules', 'dist', '.git', '.npm-cache', '.electron-cache', '.builder-cache', 'art', 'assets', 'preview']);
 
 /**
@@ -40,9 +40,6 @@ const SKIP = new Set(['node_modules', 'dist', '.git', '.npm-cache', '.electron-c
  * menu legitimately contains.
  */
 const MOJIBAKE = /[\u5997\u5bee\u5d1f\u62cc\u656d\u6d93\u70b2\u71b7\u71ba\u7459\u7587\u7ec0\u7ec9\u8133\u8e87\u9358\u9359\u935a\u9365\u9377\u93b1\u93bd\u93c4\u93c6\u93c8\u941a\u947f\u95ab\u95bb\u9e3f]/;
-
-/** characters that may legitimately contain an apostrophe (English possessives) */
-const APOSTROPHE_OK = /@|\bprint\s*\(|"""|it's|don't|pet's|user's|owner's|sprite's|window's|cat's|frame's|meta's|art's|artwork's|probe's|renderer's|controller's|mouse's|window'?s/i;
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {

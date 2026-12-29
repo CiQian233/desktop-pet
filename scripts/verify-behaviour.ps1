@@ -229,8 +229,7 @@ $cases = @(
       if ($alive.Count -gt 0) { return $false }
       # a detector helper whose parent is gone is an orphan; one whose parent is
       # alive belongs to a CalicoPet that is still running
-      $helpers = @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
-        Where-Object { $_.CommandLine -like '*fullscreen-probe.ps1*' })
+      $helpers = @(Get-CimInstance Win32_Process -Filter "Name = 'fullscreen-probe.exe'")
       $orphans = @($helpers | Where-Object { -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) })
       return ($orphans.Count -eq 0) } },
   # v1.1 POMODORO + REMINDERS, end to end: the settings page and the menu drive

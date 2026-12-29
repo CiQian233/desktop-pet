@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { BrowserWindow } from 'electron';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 
 import {
   BLIND_REPORT,
@@ -14,14 +13,14 @@ import {
  * Asks "is a full-screen app in front on the pet's display?" a couple of times
  * a second-less often, and reports when the answer changes.
  *
- * The looking itself is done by ONE hidden, long-lived helper
- * (scripts/fullscreen-probe.ps1). Spawning a process per poll costs a CPU
- * spike and a console flicker every time; instead the helper is started once,
- * main writes a request line to its stdin and reads one JSON line back, and
- * the helper does nothing at all between questions. It is started when the
- * pet needs watching and closed when it does not (switch off, pet hidden,
- * screen locked, machine suspended), and it exits by itself when main goes
- * away, because its stdin closes.
+ * The looking itself is done by ONE hidden, long-lived native helper
+ * (dist/probes/fullscreen-probe.exe, compiled from scripts/fullscreen-probe.cs).
+ * Spawning a process per poll costs a CPU spike and a console flicker every time;
+ * instead the helper is started once, main writes a request line to its stdin
+ * and reads one JSON line back, and the helper does nothing at all between
+ * questions. It is started when the pet needs watching and closed when it does
+ * not (switch off, pet hidden, screen locked, machine suspended), and it exits
+ * by itself when main goes away, because its stdin closes.
  *
  * Everything that can fail is made harmless: a helper that cannot be started,
  * that crashes, or that stops answering only costs a sample. The pet stays
@@ -33,15 +32,13 @@ export interface FullscreenWatchOptions {
   petWindow: () => BrowserWindow | null;
   /** this app's pid, so the helper ignores the pet's own windows */
   appPid: number;
-  /** the helper script, as shipped with the app */
-  probeScript: string;
-  /** Windows PowerShell 5.1, which every Windows has */
-  powershellPath: string;
+  /** the compiled helper executable, as shipped with the app */
+  probeExe: string;
   /** how long to wait between two questions */
   intervalMs?: number;
   /** a helper that has answered before gets this long to answer again */
   answerTimeoutMs?: number;
-  /** the first answer also waits for the helper to compile its Win32 calls */
+  /** the first answer from the compiled helper */
   bootTimeoutMs?: number;
   /** after this many unanswered questions in a row, ask this rarely instead */
   failureRetryMs?: number;
@@ -55,7 +52,7 @@ export interface FullscreenWatchOptions {
 export const FULLSCREEN_WATCH_DEFAULTS = {
   intervalMs: 1800,
   answerTimeoutMs: 2500,
-  bootTimeoutMs: 20000,
+  bootTimeoutMs: 5000,
   failureRetryMs: 60000,
 } as const;
 
@@ -269,18 +266,14 @@ export class FullscreenWatch {
     const current = this.child;
     if (current && current.exitCode === null && current.signalCode === null && !this.retiring.has(current)) return current;
     this.closeChild();
-    if (!existsSync(this.options.probeScript)) {
+    if (!existsSync(this.options.probeExe)) {
       if (!this.scriptMissingWarned) {
         this.scriptMissingWarned = true;
-        this.log(`full-screen probe script missing at ${this.options.probeScript}; auto-hide stays off`);
+        this.log(`full-screen probe helper missing at ${this.options.probeExe}; auto-hide stays off`);
       }
       return null;
     }
-    const child = spawn(
-      this.options.powershellPath,
-      ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', this.options.probeScript],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
-    );
+    const child = spawn(this.options.probeExe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     this.child = child;
     this.answered = false;
     this.stderrTail = '';
@@ -385,9 +378,4 @@ export class FullscreenWatch {
   private log(message: string): void {
     this.options.log?.(message);
   }
-}
-
-/** Windows PowerShell 5.1: present on every Windows, unlike the newer pwsh */
-export function windowsPowerShellPath(systemRoot = process.env.SystemRoot): string {
-  return join(systemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }

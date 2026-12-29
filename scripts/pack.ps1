@@ -4,11 +4,8 @@
 #   powershell -File scripts/pack.ps1 -Target portable
 #   powershell -File scripts/pack.ps1 -Target installer
 #
-# Why this wrapper exists instead of calling electron-builder directly:
-# older electron-builder versions extract winCodeSign with `7za x`; that archive
-# contains macOS symlinks Windows cannot create without elevation. The legacy
-# 7za shim strips those entries and is restored after packaging. Electron-builder
-# 26 no longer depends on 7zip-bin, so its native archive handling is used as-is.
+# electron-builder 26 no longer depends on 7zip-bin, so its native archive
+# handling is used directly.
 #
 # NOTE: ASCII-only on purpose (Windows PowerShell 5.1 reads .ps1 as ANSI).
 
@@ -40,60 +37,41 @@ if ((Test-Path (Join-Path $windowsPowerShellDir 'powershell.exe')) -and
   $env:PATH = "$windowsPowerShellDir;$env:PATH"
 }
 
-$shimScript = Join-Path $PSScriptRoot 'build-7za-shim.ps1'
-$shimDir = Join-Path $root 'node_modules\7zip-bin\win\x64'
-$use7zaShim = Test-Path (Join-Path $shimDir '7za.exe')
-
 $targets = switch ($Target) {
   'portable' { @('portable') }
   'installer' { @('nsis') }
   default { @('portable', 'nsis') }
 }
 
+Write-Host 'building app (assets + probe + typecheck)...'
+# npm and electron-builder write progress/warnings to stderr, and with
+# $ErrorActionPreference='Stop' PowerShell would treat that as fatal, so relax
+# it for those calls and check exit codes explicitly.
+$previous = $ErrorActionPreference
 try {
-  if ($use7zaShim) {
-    Write-Host 'installing legacy 7za shim...'
-    & $shimScript
-  } else {
-    Write-Host '7zip-bin not present; using electron-builder native archive handling.'
-  }
+  $ErrorActionPreference = 'Continue'
+  & npm run build
+  $buildCode = $LASTEXITCODE
 
-  Write-Host 'building app (assets + typecheck)...'
-  # npm and electron-builder write progress/warnings to stderr, and with
-  # $ErrorActionPreference='Stop' PowerShell would treat that as fatal, so relax
-  # it for those calls and check exit codes explicitly.
-  $previous = $ErrorActionPreference
-  try {
-    $ErrorActionPreference = 'Continue'
-    & npm run build
-    $buildCode = $LASTEXITCODE
-
-    if ($buildCode -eq 0) {
-      New-Item -ItemType Directory -Force -Path $outRootFull | Out-Null
-      foreach ($t in $targets) {
-        $outDir = if ($t -eq 'portable') { Join-Path $outRootFull 'portable' } else { Join-Path $outRootFull 'installer' }
-        Write-Host ''
-        Write-Host "packaging $t -> $outDir"
-        # --publish never: electron-builder detects CI (the CI env var) and then
-        # tries to publish to GitHub Releases itself, which needs GH_TOKEN and
-        # collides with the release step in .github/workflows/release.yml.
-        # Building the artifacts is all this script should do.
-        & npx electron-builder --win $t --publish never --config electron-builder.config.cjs "--config.directories.output=$outDir"
-        if ($LASTEXITCODE -ne 0) { $buildCode = $LASTEXITCODE; break }
-      }
+  if ($buildCode -eq 0) {
+    New-Item -ItemType Directory -Force -Path $outRootFull | Out-Null
+    foreach ($t in $targets) {
+      $outDir = if ($t -eq 'portable') { Join-Path $outRootFull 'portable' } else { Join-Path $outRootFull 'installer' }
+      Write-Host ''
+      Write-Host "packaging $t -> $outDir"
+      # --publish never: electron-builder detects CI (the CI env var) and then
+      # tries to publish to GitHub Releases itself, which needs GH_TOKEN and
+      # collides with the release step in .github/workflows/release.yml.
+      # Building the artifacts is all this script should do.
+      & npx electron-builder --win $t --publish never --config electron-builder.config.cjs "--config.directories.output=$outDir"
+      if ($LASTEXITCODE -ne 0) { $buildCode = $LASTEXITCODE; break }
     }
-  } finally {
-    $ErrorActionPreference = $previous
   }
-
-  if ($buildCode -ne 0) { throw "packaging failed (exit $buildCode)" }
 } finally {
-  if ($use7zaShim) {
-    Write-Host ''
-    Write-Host 'restoring genuine 7za.exe...'
-    & $shimScript -Restore
-  }
+  $ErrorActionPreference = $previous
 }
+
+if ($buildCode -ne 0) { throw "packaging failed (exit $buildCode)" }
 
 Write-Host ''
 Write-Host "artifacts (under $OutRoot):"

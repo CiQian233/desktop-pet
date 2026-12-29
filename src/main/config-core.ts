@@ -152,6 +152,15 @@ function isPetCoat(value: unknown): value is PetCoat {
   return typeof value === 'string' && (PET_COATS as readonly string[]).includes(value);
 }
 
+/** Shallow structural equality for flat PetConfig objects. */
+export function configsEqual(a: PetConfig, b: PetConfig): boolean {
+  const keys = Object.keys(DEFAULT_CONFIG) as Array<keyof PetConfig>;
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 /** a whole number of minutes inside [range.min, range.max]; anything else is rejected */
 function isBoundedInteger(value: unknown, range: { min: number; max: number }): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max;

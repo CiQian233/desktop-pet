@@ -17,11 +17,9 @@
 import {
   BrowserWindow,
   Menu,
-  MenuItemConstructorOptions,
   Tray,
   app,
   ipcMain,
-  nativeImage,
   powerMonitor,
   screen,
   shell,
@@ -30,20 +28,22 @@ import {
   type Point,
   type Rectangle,
 } from 'electron';
-import { appendFileSync, existsSync, statSync, truncateSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { inspect } from 'node:util';
 
-import { ConfigStore, COAT_LABELS, PET_COATS, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
+import { BubbleController } from './bubble-window';
+import { ConfigStore, PET_NAME_MAX_LENGTH, type PetConfig, type PetScale } from './config';
 import {
   CompanionScheduler,
-  formatCountdown,
   type CompanionEnvironment,
   type CompanionEvent,
   type CompanionSettings,
 } from './companion-core';
 import { decidePresence, reasonHidesWindow, type ForegroundReport, type PresenceReason } from './fullscreen-policy';
-import { FullscreenWatch, windowsPowerShellPath } from './fullscreen-watch';
+import { FullscreenWatch } from './fullscreen-watch';
+import { initLogFile, installConsoleFileLogging, installUncaughtHandlers } from './logger';
+import { SettingsWindowController } from './settings-window';
+import { buildMenuTemplate, formatTrayTooltip, trayImage } from './tray-menu';
 import type {
   CompanionAction,
   CompanionSnapshot,
@@ -58,17 +58,13 @@ const RENDERER_HTML = join(APP_DIR, 'dist', 'renderer', 'renderer', 'index.html'
 const SETTINGS_HTML = join(APP_DIR, 'dist', 'renderer', 'settings', 'index.html');
 const BUBBLE_HTML = join(APP_DIR, 'dist', 'renderer', 'bubble', 'index.html');
 /**
- * The full-screen detector's helper script. It has to be a real file for
- * PowerShell to run, so it sits next to the other scripts while developing and
- * is shipped unpacked (package.json "extraResources") when packaged. There the
- * destination has to be spelled out as the whole file path: a single file whose
- * "to" is a bare folder is written as a file of that name instead, and the
- * switch would silently stay off. The full-screen case of the behaviour matrix,
- * run against the packaged exe, starts the real helper and so notices.
+ * The full-screen detector's precompiled native helper (built from
+ * scripts/fullscreen-probe.cs by scripts/build-fullscreen-probe.mjs). Shipped
+ * unpacked via package.json "extraResources" with the full file path in "to".
  */
-const FULLSCREEN_PROBE_SCRIPT = IS_PACKED
-  ? join(process.resourcesPath, 'probes', 'fullscreen-probe.ps1')
-  : join(APP_DIR, 'scripts', 'fullscreen-probe.ps1');
+const FULLSCREEN_PROBE_EXE = IS_PACKED
+  ? join(process.resourcesPath, 'probes', 'fullscreen-probe.exe')
+  : join(APP_DIR, 'dist', 'probes', 'fullscreen-probe.exe');
 
 // Keep the userData directory identical between `electron .` and the packaged
 // exe, otherwise dev runs and installed runs would keep separate configs (and
@@ -107,71 +103,12 @@ const TEST_PROBE = process.env.PET_TEST_PROBE ?? '';
 
 /** PET_LOG=<file> overrides the default per-user log used by packaged builds. */
 const LOG_FILE = process.env.PET_LOG ?? '';
-let runtimeLogFile = LOG_FILE;
-
-function resolveRuntimeLogFile(): string {
-  if (runtimeLogFile) return runtimeLogFile;
-  try {
-    // app.getPath('userData') is not reliable before app.whenReady on every
-    // Electron/Windows combination, so resolve the default lazily on first use.
-    runtimeLogFile = join(app.getPath('userData'), 'pet.log');
-  } catch {
-    // Logging must never prevent startup; a later write can retry.
-  }
-  return runtimeLogFile;
-}
-
-/** the log size is probed only after this much has been written since the last probe */
-const LOG_PROBE_BYTES = 64 * 1024;
-let logSinceProbe = LOG_PROBE_BYTES;
-
-function formatLogArg(arg: unknown): string {
-  if (arg instanceof Error) return arg.stack ?? arg.message;
-  if (typeof arg === 'string') return arg;
-  try {
-    return JSON.stringify(arg);
-  } catch {
-    return inspect(arg, { depth: 3, breakLength: Infinity });
-  }
-}
-
-const writeLog = (level: string, args: unknown[]) => {
-  const file = resolveRuntimeLogFile();
-  if (!file) return;
-  try {
-    const line = `${new Date().toISOString()} [${level}] ${args.map(formatLogArg).join(' ')}\n`;
-    // Keep the diagnostic log bounded; losing old log history is preferable to
-    // filling the user's disk over long idle periods. The size is only probed
-    // once a meaningful amount has been written since the last probe, instead
-    // of two synchronous stat calls for every single line.
-    logSinceProbe += line.length;
-    if (logSinceProbe > LOG_PROBE_BYTES) {
-      logSinceProbe = 0;
-      if (existsSync(file) && statSync(file).size > 1_000_000) truncateSync(file, 0);
-    }
-    appendFileSync(file, line, 'utf8');
-  } catch {
-    /* logging must never break the app */
-  }
-};
-
-for (const level of ['log', 'warn', 'error'] as const) {
-  const original = console[level].bind(console);
-  console[level] = (...args: unknown[]) => {
-    writeLog(level, args);
-    original(...args);
-  };
-}
+initLogFile(LOG_FILE);
+installConsoleFileLogging();
 
 const store = new ConfigStore();
 
 let win: BrowserWindow | null = null;
-let settingsWin: BrowserWindow | null = null;
-let bubbleWin: BrowserWindow | null = null;
-let bubbleLoaded = false;
-let bubbleHideTimer: NodeJS.Timeout | null = null;
-let bubblePending: { name: string; text: string; kind: string; period: string } | null = null;
-let lastBubblePlacement: { placement: 'above' | 'below'; tailX: number } | null = null;
 let tray: Tray | null = null;
 const TRAY_TOOLTIP = '桌宠猫咪 · 左键摸头 / 右键菜单';
 /** an error worth showing in the tray until it is cleared again */
@@ -190,41 +127,12 @@ let quitting = false;
 /** display used when config.displayId is null (automatic mode) */
 let autoDisplayId: number | null = null;
 
-// A stray exception must not make the pet vanish without a trace. Log it, mark
-// the tray so the user can tell something is wrong, and carry on: the pet's
-// jobs (window, tray, config) all re-read their state on every call. Only a
-// storm -- this many within a minute -- ends the app, since that state is not
-// recoverable and would otherwise spin silently.
-const MAX_UNCAUGHT_PER_MINUTE = 6;
-const uncaught = { windowStart: 0, count: 0, quietTimer: null as NodeJS.Timeout | null };
 /** the tray does not exist yet during boot and is gone during shutdown */
 const setTrayNotice = (text: string | null): void => {
   trayNotice = text;
   refreshTrayTooltip();
 };
-process.on('uncaughtException', (err) => {
-  const now = Date.now();
-  if (now - uncaught.windowStart > 60_000) {
-    uncaught.windowStart = now;
-    uncaught.count = 0;
-  }
-  uncaught.count++;
-  if (uncaught.count >= MAX_UNCAUGHT_PER_MINUTE) {
-    writeLog('fatal', [`${uncaught.count} uncaught exceptions within a minute; giving up`, err]);
-    app.exit(1);
-    return;
-  }
-  writeLog('uncaught', [err]);
-  setTrayNotice('CalicoPet 发生错误，详情见用户目录中的 pet.log');
-  if (uncaught.quietTimer) clearTimeout(uncaught.quietTimer);
-  uncaught.quietTimer = setTimeout(() => {
-    uncaught.quietTimer = null;
-    setTrayNotice(null);
-  }, 60_000);
-});
-process.on('unhandledRejection', (reason) => {
-  writeLog('fatal', [reason]);
-});
+installUncaughtHandlers(setTrayNotice);
 
 // ---------------------------------------------------------------------------
 // geometry
@@ -326,28 +234,35 @@ function moveWindowToAnchor(anchorX: number, anchorY: number, seq = 0): void {
   const anchor = clampAnchorToArea(anchorX, anchorY, activeArea(), scale);
   const x = Math.round(anchor.x - WINDOW_PAD - s.w / 2);
   const y = Math.round(anchor.y - WINDOW_PAD - s.h);
-  if (x !== windowOrigin.x || y !== windowOrigin.y) {
+  const moved = x !== windowOrigin.x || y !== windowOrigin.y;
+  if (moved) {
     // Windows adds a DPI-dependent invisible frame even to some frameless
     // windows. setPosition() addresses that outer frame; the renderer draws in
     // CONTENT coordinates. Address the content rectangle directly so 150%/175%
     // scaling cannot introduce a few pixels of relative sprite/window motion.
     win.setContentBounds({ x, y, width: w, height: h });
     moveStats.sent++;
+    const actual = win.getContentBounds();
+    windowOrigin = { x: actual.x, y: actual.y };
+    moveStats.last = { x: actual.x, y: actual.y };
+    win.webContents.send('pet:windowMoved', {
+      x: actual.x,
+      y: actual.y,
+      width: actual.width,
+      height: actual.height,
+      seq,
+    });
+    bubble.position();
   } else {
     moveStats.deduped++;
+    win.webContents.send('pet:windowMoved', {
+      x: windowOrigin.x,
+      y: windowOrigin.y,
+      width: w,
+      height: h,
+      seq,
+    });
   }
-  const actual = win.getContentBounds();
-  windowOrigin = { x: actual.x, y: actual.y };
-  // The sequence lets the renderer discard an echo for an older pet position.
-  moveStats.last = { x: actual.x, y: actual.y };
-  win.webContents.send('pet:windowMoved', {
-    x: actual.x,
-    y: actual.y,
-    width: actual.width,
-    height: actual.height,
-    seq,
-  });
-  positionBubble();
 }
 
 function currentWindowRect(): Rectangle {
@@ -531,120 +446,20 @@ function createWindow(): void {
 // speech bubble: a separate click-through window, never part of the pet's shape
 // ---------------------------------------------------------------------------
 
-const BUBBLE_SIZE = { width: 340, height: 104 };
 const NATURAL_ACTION_KEYS = ['stretch', 'groom', 'scratch', 'lieDown', 'roll', 'greet', 'wakeUp'];
 
-function positionBubble(): void {
-  if (!bubbleWin || bubbleWin.isDestroyed() || !bubbleWin.isVisible()) return;
-  const area = activeArea();
-  const rect = currentWindowRect();
-  const x = Math.max(area.x, Math.min(
-    Math.round(rect.x + rect.width / 2 - BUBBLE_SIZE.width / 2),
-    area.x + area.width - BUBBLE_SIZE.width,
-  ));
-  const above = rect.y - BUBBLE_SIZE.height - 7;
-  const below = rect.y + rect.height + 7;
-  const placement = above >= area.y ? 'above' : 'below';
-  const y = placement === 'above' ? above : Math.min(below, area.y + area.height - BUBBLE_SIZE.height);
-  bubbleWin.setContentBounds({ x, y: Math.max(area.y, y), ...BUBBLE_SIZE });
-  const tailX = Math.max(24, Math.min(BUBBLE_SIZE.width - 24,
-    Math.round(rect.x + rect.width / 2 - x)));
-  if (
-    bubbleLoaded &&
-    (!lastBubblePlacement ||
-      lastBubblePlacement.placement !== placement ||
-      lastBubblePlacement.tailX !== tailX)
-  ) {
-    lastBubblePlacement = { placement, tailX };
-    bubbleWin.webContents.send('bubble:placement', lastBubblePlacement);
-  }
-}
+const bubble = new BubbleController({
+  getArea: activeArea,
+  getPetRect: currentWindowRect,
+  getConfig: () => store.all(),
+  isActivityActive: () => activityActive,
+  bubbleHtmlPath: BUBBLE_HTML,
+  preloadPath: join(__dirname, 'bubble-preload.js'),
+});
 
-function ensureBubbleWindow(): BrowserWindow {
-  if (bubbleWin && !bubbleWin.isDestroyed()) return bubbleWin;
-  const created = new BrowserWindow({
-    width: BUBBLE_SIZE.width,
-    height: BUBBLE_SIZE.height,
-    transparent: true,
-    backgroundColor: '#00000000',
-    frame: false,
-    roundedCorners: false,
-    thickFrame: false,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    focusable: false,
-    show: false,
-    alwaysOnTop: store.all().alwaysOnTop,
-    webPreferences: {
-      preload: join(__dirname, 'bubble-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
-  });
-  bubbleWin = created;
-  bubbleLoaded = false;
-  lastBubblePlacement = null;
-  created.setIgnoreMouseEvents(true);
-  created.setAlwaysOnTop(store.all().alwaysOnTop, 'screen-saver');
-  created.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
-  created.on('closed', () => {
-    if (bubbleWin === created) bubbleWin = null;
-    bubbleLoaded = false;
-    bubblePending = null;
-    lastBubblePlacement = null;
-  });
-  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  created.webContents.on('will-navigate', (event, url) => {
-    if (url !== created.webContents.getURL()) event.preventDefault();
-  });
-  created.webContents.on('did-finish-load', () => {
-    bubbleLoaded = true;
-    lastBubblePlacement = null;
-    if (bubblePending) created.webContents.send('bubble:show', bubblePending);
-    // Re-send placement after the listener exists; showInactive() can precede
-    // the first did-finish-load when the bubble window is created lazily.
-    positionBubble();
-  });
-  void created.loadFile(BUBBLE_HTML).catch((err) => {
-    console.error('[bubble] failed to load:', err);
-  });
-  return created;
-}
-
-function hideBubble(): void {
-  if (bubbleHideTimer) {
-    clearTimeout(bubbleHideTimer);
-    bubbleHideTimer = null;
-  }
-  bubblePending = null;
-  if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
-}
-
-function showPetBubble(payload: { name?: unknown; text?: unknown; kind?: unknown; period?: unknown }): void {
-  if (!store.all().bubblesEnabled || !activityActive) return;
-  const text = typeof payload.text === 'string' ? payload.text.trim().slice(0, 80) : '';
-  if (!text) return;
-  const clean = {
-    name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 12) : store.all().petName,
-    text,
-    kind: typeof payload.kind === 'string' ? payload.kind.slice(0, 16) : 'random',
-    period: typeof payload.period === 'string' ? payload.period.slice(0, 16) : '',
-  };
-  const created = ensureBubbleWindow();
-  bubblePending = clean;
-  if (bubbleLoaded) created.webContents.send('bubble:show', clean);
-  if (!created.isVisible()) created.showInactive();
-  positionBubble();
-  if (bubbleHideTimer) clearTimeout(bubbleHideTimer);
-  bubbleHideTimer = setTimeout(hideBubble, 4600);
-}
+const ensureBubbleWindow = () => bubble.ensureWindow();
+const hideBubble = () => bubble.hide();
+const showPetBubble = (payload: { name?: unknown; text?: unknown; kind?: unknown; period?: unknown }) => bubble.show(payload);
 
 // ---------------------------------------------------------------------------
 // settings centre
@@ -667,79 +482,19 @@ function settingsState(): SettingsState {
   };
 }
 
-function settingsOpen(): boolean {
-  return !!settingsWin && !settingsWin.isDestroyed();
-}
+const settingsCtrl = new SettingsWindowController({
+  htmlPath: SETTINGS_HTML,
+  preloadPath: join(__dirname, 'settings-preload.js'),
+  getIcon: () => trayImage(IS_PACKED, APP_DIR),
+  getTheme: () => store.all().settingsTheme,
+  getState: settingsState,
+  onVisibilityChange: () => syncCompanionTicker(),
+});
 
-function sendSettingsState(): void {
-  if (settingsOpen()) {
-    settingsWin?.webContents.send('settings:state', settingsState());
-  }
-}
-
-/** the timers alone, pushed without re-rendering the whole settings page */
-function sendCompanionState(): void {
-  if (settingsOpen()) settingsWin?.webContents.send('settings:companion', companion.snapshot());
-}
-
-function openSettingsWindow(): BrowserWindow {
-  // An automated run is started from a background shell while somebody may be
-  // typing in another program. Its settings window is driven through script,
-  // never through the keyboard or mouse, so it is shown without being activated
-  // and lets real clicks through to whatever is underneath. A window opened by
-  // the user behaves as any other: it comes to the front and takes the keyboard.
-  const automated = isTestMode();
-  if (settingsWin && !settingsWin.isDestroyed()) {
-    if (automated) settingsWin.showInactive();
-    else {
-      settingsWin.show();
-      settingsWin.focus();
-    }
-    sendSettingsState();
-    syncCompanionTicker();
-    return settingsWin;
-  }
-  const themeBg = store.all().settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef';
-  const created = new BrowserWindow({
-    width: 880,
-    height: 660,
-    minWidth: 680,
-    minHeight: 520,
-    show: false,
-    autoHideMenuBar: true,
-    backgroundColor: themeBg,
-    title: 'CalicoPet 设置中心',
-    icon: trayImage(),
-    webPreferences: {
-      preload: join(__dirname, 'settings-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: false,
-    },
-  });
-  settingsWin = created;
-  created.once('ready-to-show', () => {
-    if (automated) created.showInactive();
-    else created.show();
-  });
-  if (automated) created.setIgnoreMouseEvents(true);
-  created.on('closed', () => {
-    if (settingsWin === created) settingsWin = null;
-    // nothing is displayed on the page any more: the once-a-second push can rest
-    syncCompanionTicker();
-  });
-  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  created.webContents.on('will-navigate', (event, url) => {
-    if (url !== created.webContents.getURL()) event.preventDefault();
-  });
-  created.webContents.on('did-finish-load', () => sendSettingsState());
-  syncCompanionTicker();
-  void created.loadFile(SETTINGS_HTML).catch((err) => {
-    console.error('[settings] failed to load:', err);
-  });
-  return created;
-}
+const settingsOpen = () => settingsCtrl.isOpen();
+const sendSettingsState = () => settingsCtrl.sendState(settingsState());
+const sendCompanionState = () => settingsCtrl.sendCompanion(companion.snapshot());
+const openSettingsWindow = () => settingsCtrl.open(isTestMode());
 
 /** shown to the renderer on boot and whenever the frame changes */
 function frameInfo(): FrameInfo {
@@ -784,7 +539,7 @@ function applyConfig(previous: PetConfig, cfg: PetConfig, part: Partial<PetConfi
   if (win) {
     if (previous.alwaysOnTop !== cfg.alwaysOnTop) {
       win.setAlwaysOnTop(cfg.alwaysOnTop, 'screen-saver');
-      bubbleWin?.setAlwaysOnTop(cfg.alwaysOnTop, 'screen-saver');
+      bubble.setAlwaysOnTop(cfg.alwaysOnTop);
     }
     if (previous.scale !== cfg.scale) {
       const { w, h } = windowSize(cfg.scale);
@@ -825,8 +580,8 @@ function applyConfig(previous: PetConfig, cfg: PetConfig, part: Partial<PetConfi
     fullscreenWatch?.forget();
   }
   if (companionSettingsChanged(previous, cfg)) companion.applySettings(companionSettingsOf(cfg));
-  if (previous.settingsTheme !== cfg.settingsTheme && settingsOpen()) {
-    settingsWin?.setBackgroundColor(cfg.settingsTheme === 'pixel' ? '#f5efe2' : '#f7f4ef');
+  if (previous.settingsTheme !== cfg.settingsTheme) {
+    settingsCtrl.setThemeBackground(cfg.settingsTheme);
   }
   refreshTrayMenu();
   sendSettingsState();
@@ -951,8 +706,7 @@ function createFullscreenWatch(): FullscreenWatch {
   return new FullscreenWatch({
     petWindow: () => win,
     appPid: process.pid,
-    probeScript: FULLSCREEN_PROBE_SCRIPT,
-    powershellPath: windowsPowerShellPath(),
+    probeExe: FULLSCREEN_PROBE_EXE,
     onSample: (report) => {
       fullscreenSamples.push(report);
       fullscreenSampleCount++;
@@ -1018,27 +772,14 @@ function onCompanionEvent(event: CompanionEvent): void {
   syncCompanionTicker();
 }
 
-/** "专注中 18:42" or "已暂停 · 休息中 03:05"; empty with no session */
-function pomodoroLabel(): string {
-  const state = companion.snapshot().pomodoro;
-  if (state.phase === 'idle') return '';
-  const phase = state.phase === 'focus' ? '专注中' : '休息中';
-  return state.paused ? `已暂停 · ${phase} ${formatCountdown(state.remainingMs)}` : `${phase} ${formatCountdown(state.remainingMs)}`;
-}
-
 /** the tray tooltip: the base hint, plus whatever is worth knowing right now */
 function refreshTrayTooltip(): void {
   if (quitting || !tray || tray.isDestroyed()) return;
-  const parts: string[] = [];
-  if (trayNotice) {
-    parts.push(trayNotice);
-  } else {
-    if (presenceReason === 'fullscreen') parts.push('全屏应用运行中 · 桌宠已自动隐藏');
-    const timer = pomodoroLabel();
-    if (timer) parts.push(`番茄钟：${timer}`);
-    parts.push('左键摸头 / 右键菜单');
-  }
-  lastTrayTooltip = `桌宠猫咪 · ${parts.join(' · ')}`;
+  lastTrayTooltip = formatTrayTooltip({
+    trayNotice,
+    presenceReason,
+    snapshot: companion.snapshot(),
+  });
   try {
     tray.setToolTip(lastTrayTooltip);
   } catch {
@@ -1121,7 +862,7 @@ function syncCursorPolling(): void {
 }
 
 function refreshTrayMenu(): void {
-  tray?.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+  tray?.setContextMenu(Menu.buildFromTemplate(getMenuTemplate()));
 }
 
 function applyPowerSaving(enabled: boolean): void {
@@ -1183,58 +924,21 @@ function autostartMatches(enabled: boolean): boolean {
 // tray + context menu
 // ---------------------------------------------------------------------------
 
-function trayImage(): Electron.NativeImage {
-  const file = IS_PACKED
-    ? join(process.resourcesPath, 'app.asar', 'assets', 'tray.png')
-    : join(APP_DIR, 'assets', 'tray.png');
-  const img = nativeImage.createFromPath(existsSync(file) ? file : join(APP_DIR, 'assets', 'tray.png'));
-  return img.isEmpty() ? nativeImage.createEmpty() : img;
-}
-
-function buildMenuTemplate(): MenuItemConstructorOptions[] {
-  const cfg = store.all();
-  const pomodoro = companion.snapshot().pomodoro;
-  const timerStatus = pomodoro.phase === 'idle'
-    ? '番茄钟：未开始'
-    : `番茄钟：${pomodoroLabel()}`;
-  const timerControl: MenuItemConstructorOptions = pomodoro.phase === 'idle'
-    ? { label: '开始专注', click: () => companionAction('start') }
-    : pomodoro.paused
-      ? { label: '继续计时', click: () => companionAction('resume') }
-      : { label: '暂停计时', click: () => companionAction('pause') };
-  return [
-    { label: cfg.paused ? '继续动作' : '暂停动作', click: () => togglePaused() },
-    { label: manuallyHidden ? '显示桌宠' : '隐藏桌宠', click: () => togglePetVisibility() },
-    // say so, because "隐藏桌宠" above reads as if the user had hidden it
-    ...(presenceReason === 'fullscreen'
-      ? [{ label: '全屏应用运行中 · 已自动隐藏', enabled: false } as MenuItemConstructorOptions]
-      : []),
-    { type: 'separator' },
-    {
-      label: '猫咪花色',
-      submenu: PET_COATS.map((coat) => ({
-        label: COAT_LABELS[coat],
-        type: 'radio' as const,
-        checked: cfg.coat === coat,
-        click: () => {
-          if (store.all().coat !== coat) patch({ coat });
-        },
-      })),
+function getMenuTemplate() {
+  return buildMenuTemplate({
+    config: store.all(),
+    snapshot: companion.snapshot(),
+    manuallyHidden,
+    presenceReason,
+    onTogglePaused: togglePaused,
+    onToggleVisibility: togglePetVisibility,
+    onSelectCoat: (coat) => {
+      if (store.all().coat !== coat) patch({ coat });
     },
-    {
-      label: '番茄钟',
-      submenu: [
-        { label: timerStatus, enabled: false },
-        timerControl,
-        { label: '重置', enabled: pomodoro.phase !== 'idle', click: () => companionAction('reset') },
-      ],
-    },
-    { type: 'separator' },
-    { label: '设置中心…', click: () => openSettingsWindow() },
-    { type: 'separator' },
-    { label: `CalicoPet v${app.getVersion()}`, enabled: false },
-    { label: '退出', click: () => app.quit() },
-  ];
+    onCompanionAction: companionAction,
+    onOpenSettings: openSettingsWindow,
+    onQuit: () => app.quit(),
+  });
 }
 
 /** Re-clamp both native window and renderer after DPI/display topology changes. */
@@ -1258,9 +962,9 @@ function handleDisplayChange(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(trayImage());
+  tray = new Tray(trayImage(IS_PACKED, APP_DIR));
   tray.setToolTip(TRAY_TOOLTIP);
-  tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
+  tray.setContextMenu(Menu.buildFromTemplate(getMenuTemplate()));
   tray.on('click', () => {
     if (manuallyHidden) togglePetVisibility();
     else win?.webContents.send('pet:pat');
@@ -1297,7 +1001,7 @@ function popupMenu(): Menu | null {
   if (!target || target.isDestroyed()) return null;
   target.setFocusable(true);
   target.focus();
-  const menu = Menu.buildFromTemplate(buildMenuTemplate());
+  const menu = Menu.buildFromTemplate(getMenuTemplate());
   menu.popup({
     window: target,
     callback: () => releaseForeground(target),
@@ -1421,11 +1125,11 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('settings:get-state', (e) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     return settingsState();
   });
   ipcMain.handle('settings:update', (e, part: Partial<PetConfig>) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     // The name is the one free-text field. An empty one is refused instead of
     // being silently swapped for the previous name while the page reports
     // success, and an over-long one is cut to what is really stored. Either
@@ -1447,28 +1151,28 @@ function registerIpc(): void {
     return next;
   });
   ipcMain.on('settings:close', (e) => {
-    if (isWindowSender(e, settingsWin)) settingsWin?.close();
+    if (isWindowSender(e, settingsCtrl.getWindow())) settingsCtrl.getWindow()?.close();
   });
   ipcMain.on('settings:toggle-hidden', (e) => {
-    if (isWindowSender(e, settingsWin)) togglePetVisibility();
+    if (isWindowSender(e, settingsCtrl.getWindow())) togglePetVisibility();
   });
   ipcMain.handle('settings:get-companion', (e) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     return companion.snapshot();
   });
   ipcMain.handle('settings:companion', (e, action: CompanionAction) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     if (action !== 'start' && action !== 'pause' && action !== 'resume' && action !== 'reset') {
       throw new Error('未知的番茄钟操作');
     }
     return companionAction(action);
   });
   ipcMain.handle('settings:open-repository', async (e) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     await shell.openExternal('https://github.com/CiQian233/desktop-pet');
   });
   ipcMain.handle('settings:preview-natural', (e, key: string) => {
-    if (!isWindowSender(e, settingsWin)) throw new Error('Unauthorized IPC sender');
+    if (!isWindowSender(e, settingsCtrl.getWindow())) throw new Error('Unauthorized IPC sender');
     if (!NATURAL_ACTION_KEYS.includes(key)) throw new Error('未知自然动作');
     const target = win;
     if (!target || target.isDestroyed()) throw new Error('桌宠尚未就绪');
@@ -1590,7 +1294,7 @@ function createProbeContext(): ProbeContext {
       refresh: syncActivity,
       trayTooltip: () => lastTrayTooltip,
     },
-    menuTemplate: buildMenuTemplate,
+    menuTemplate: getMenuTemplate,
   };
 }
 
@@ -1658,10 +1362,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
-    if (bubbleHideTimer) {
-      clearTimeout(bubbleHideTimer);
-      bubbleHideTimer = null;
-    }
+    bubble.dispose();
     if (cursorTimer) {
       clearInterval(cursorTimer);
       cursorTimer = null;

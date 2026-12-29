@@ -1,7 +1,7 @@
 import type { CompanionAction, CompanionSnapshot, PomodoroPhase, SettingsBridge, SettingsState } from '../shared/ipc';
 import type { PetCoat, PetConfig, PetPersonality, SettingsTheme } from '../renderer/config-types';
 import { chooseDialogue, type DayPeriod, type DialogueKind } from '../renderer/core/dialogue';
-import { COAT_INFO, type Rgb } from '../renderer/core/coats';
+import { COAT_INFO, COATS, type Rgb } from '../renderer/core/coats';
 import { recoloredDataUrl } from '../renderer/core/coat-bitmap';
 
 declare global { interface Window { settings: SettingsBridge } }
@@ -180,16 +180,61 @@ function paint(img: HTMLImageElement, rel: string): void {
 function setSpriteCoat(coat: PetCoat): void {
   if (spriteCoat === coat) return;
   spriteCoat = coat;
+  // Drop prior derived data URLs so browsing through all coats stays lean.
+  spriteCache.clear();
   for (const img of document.querySelectorAll<HTMLImageElement>('img[data-sprite]')) {
     paint(img, img.dataset.sprite ?? '');
   }
 }
 
 // ---------------------------------------------------------------------------
-// Coat Cards
+// Coat Cards (rendered from the single source of truth in coats.ts)
 // ---------------------------------------------------------------------------
 
-const coatCards = [...document.querySelectorAll<HTMLButtonElement>('[data-coat]')];
+function buildCoatCards(): HTMLButtonElement[] {
+  const grid = el('coat-grid');
+  grid.replaceChildren();
+  const created: HTMLButtonElement[] = [];
+  for (const coat of COATS) {
+    const info = COAT_INFO[coat];
+    const button = document.createElement('button');
+    button.className = 'coat-option';
+    button.type = 'button';
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', 'false');
+    button.dataset.coat = coat;
+    button.title = info.blurb;
+    button.setAttribute('aria-label', `${info.label}：${info.blurb}`);
+
+    const art = document.createElement('span');
+    art.className = 'coat-art';
+    const img = document.createElement('img');
+    img.dataset.coatArt = coat;
+    img.src = spriteUrl(COAT_PREVIEW_FRAME);
+    img.alt = '';
+    art.append(img);
+
+    const name = document.createElement('span');
+    name.className = 'coat-name';
+    name.textContent = info.label;
+
+    const swatches = document.createElement('span');
+    swatches.className = 'coat-swatches';
+    swatches.setAttribute('aria-hidden', 'true');
+    for (const rgb of info.swatches) {
+      const dot = document.createElement('i');
+      dot.style.background = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+      swatches.append(dot);
+    }
+
+    button.append(art, name, swatches);
+    grid.append(button);
+    created.push(button);
+  }
+  return created;
+}
+
+const coatCards = buildCoatCards();
 const coatPreviews = new Map<PetCoat, string>();
 
 async function coatPreviewUrl(coat: PetCoat): Promise<string> {
@@ -532,11 +577,9 @@ function syncCompanionSettings(state: SettingsState): void {
   showDuration('setting-pomo-break', 'setting-pomo-break-input', cfg.pomodoroBreakMinutes);
   el<HTMLInputElement>('setting-pomo-autonext').checked = cfg.pomodoroAutoNext;
   el<HTMLInputElement>('setting-break-enabled').checked = cfg.breakReminderEnabled;
-  const minutes = el<HTMLSelectElement>('setting-break-minutes');
-  minutes.value = [...minutes.options].some((option) => option.value === String(cfg.breakReminderMinutes))
-    ? String(cfg.breakReminderMinutes)
-    : '';
-  minutes.disabled = !cfg.breakReminderEnabled;
+  showDuration('setting-break-minutes', 'setting-break-minutes-input', cfg.breakReminderMinutes);
+  el<HTMLSelectElement>('setting-break-minutes').disabled = !cfg.breakReminderEnabled;
+  el<HTMLInputElement>('setting-break-minutes-input').disabled = !cfg.breakReminderEnabled;
   syncSegmentedFor('setting-break-minutes');
   el('break-state-pill').classList.toggle('pill-good', cfg.breakReminderEnabled);
 }
@@ -565,6 +608,7 @@ function renderCompanion(snapshot: CompanionSnapshot): void {
     : pomodoro.phase === 'focus' ? 'pill pill-focus' : 'pill pill-good';
   el('pomodoro-time').textContent = pomodoro.phase === 'idle' ? `${cfg.pomodoroFocusMinutes}:00` : pomodoro.remainingLabel;
   el('pomodoro-caption').textContent = pomodoroCaption(pomodoro, cfg);
+  el('pomodoro-completed').textContent = `本次已完成 ${pomodoro.completed} 轮`;
   el<HTMLButtonElement>('pomodoro-primary').textContent = pomodoro.phase === 'idle' ? '开始专注' : pomodoro.paused ? '继续计时' : '暂停计时';
   el<HTMLButtonElement>('pomodoro-reset').disabled = pomodoro.phase === 'idle';
   el('pomodoro-time').classList.toggle('is-paused', pomodoro.phase !== 'idle' && pomodoro.paused);
@@ -597,7 +641,11 @@ function nextCompanionAction(): CompanionAction {
 }
 
 /** A duration: presets write the number box, the number box is what gets saved. */
-function wireDuration(selectId: string, inputId: string, key: 'pomodoroFocusMinutes' | 'pomodoroBreakMinutes'): void {
+function wireDuration(
+  selectId: string,
+  inputId: string,
+  key: 'pomodoroFocusMinutes' | 'pomodoroBreakMinutes' | 'breakReminderMinutes',
+): void {
   const select = el<HTMLSelectElement>(selectId);
   const input = el<HTMLInputElement>(inputId);
   const low = Number(input.min);
@@ -623,11 +671,7 @@ function wireDuration(selectId: string, inputId: string, key: 'pomodoroFocusMinu
 
 wireDuration('setting-pomo-focus', 'setting-pomo-focus-input', 'pomodoroFocusMinutes');
 wireDuration('setting-pomo-break', 'setting-pomo-break-input', 'pomodoroBreakMinutes');
-el<HTMLSelectElement>('setting-break-minutes').addEventListener('change', (event) => {
-  syncSegmentedFor('setting-break-minutes');
-  const value = Number((event.target as HTMLSelectElement).value);
-  if (Number.isFinite(value)) void update({ breakReminderMinutes: value });
-});
+wireDuration('setting-break-minutes', 'setting-break-minutes-input', 'breakReminderMinutes');
 el<HTMLInputElement>('setting-break-enabled').addEventListener('change', (event) => void update({ breakReminderEnabled: (event.target as HTMLInputElement).checked }));
 el<HTMLInputElement>('setting-pomo-autonext').addEventListener('change', (event) => void update({ pomodoroAutoNext: (event.target as HTMLInputElement).checked }));
 el('pomodoro-primary').addEventListener('click', () => void companionAction(nextCompanionAction()));

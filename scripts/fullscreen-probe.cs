@@ -1,33 +1,23 @@
-# Full-screen detector for CalicoPet's "hide while a full-screen app is on the
-# pet's display" switch.
-#
-# One hidden, long-lived process. The main process writes a request line to
-# stdin ("q <pet window handle> <app pid>") roughly every two seconds and this
-# script answers with exactly one JSON line on stdout. It never polls on its
-# own: when the main process stops asking (switch off, pet hidden, screen
-# locked) nothing runs, and when stdin closes -- the main process is gone, even
-# if it crashed -- the loop ends and the process exits. A watchdog ends it too
-# if questions stop arriving for a quarter of an hour.
-#
-# The measurements are plain Win32 calls; deciding what they mean is
-# src/main/fullscreen-policy.ts, which is unit-tested without this script.
-#
-# Launched by src/main/fullscreen-watch.ts with:
-#   powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <this file>
-#
-# The C# below is kept to what Windows PowerShell 5.1's built-in compiler
-# accepts (C# 5): no string interpolation, no expression-bodied members.
-#
-# NOTE: ASCII-only on purpose (Windows PowerShell 5.1 reads .ps1 as ANSI).
+// Full-screen detector for CalicoPet's "hide while a full-screen app is on the
+// pet's display" switch.
+//
+// One hidden, long-lived native helper compiled at build time by
+// scripts/build-fullscreen-probe.mjs (C# 5, built-in .NET Framework csc.exe).
+// The main process writes a request line to stdin ("q <pet window handle> <app pid>")
+// and this process answers with exactly one JSON line on stdout. It never polls
+// on its own: when stdin closes (main exited, even if it crashed) the loop ends
+// and the process exits. A 15-minute watchdog ends it if questions stop arriving.
 
-$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @"
 using System;
-using System.Text;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
 public static class CalicoFullscreenProbe {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
@@ -49,6 +39,7 @@ public static class CalicoFullscreenProbe {
   const long WsExTransparent = 0x00000020L;
   const long WsExNoActivate = 0x08000000L;
   const int RectTolerance = 2;
+  const int IdleWatchdogMs = 900000;
 
   static string Json(string value) {
     StringBuilder sb = new StringBuilder();
@@ -69,15 +60,14 @@ public static class CalicoFullscreenProbe {
     return path.EndsWith("\\" + name, StringComparison.OrdinalIgnoreCase);
   }
 
-  // The desktop, the taskbar and the shell surfaces (Start, search, the
-  // Alt-Tab switcher, the text-input panel, the lock screen) are the size of
-  // the display but are not what this probe is looking for.
+  // The desktop, the taskbar and the shell surfaces (Start, search, Alt-Tab,
+  // text-input panel, lock screen) match the display size but are not full-screen apps.
   static bool IsShell(IntPtr hwnd, uint pid, ref string image, ref bool known) {
     StringBuilder cls = new StringBuilder(256);
     GetClassName(hwnd, cls, cls.Capacity);
     string name = cls.ToString();
     if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") return true;
-    string windows = System.IO.Path.GetFullPath(System.IO.Path.Combine(Environment.SystemDirectory, "..")).TrimEnd('\\');
+    string windows = Path.GetFullPath(Path.Combine(Environment.SystemDirectory, "..")).TrimEnd('\\');
     IntPtr process = OpenProcess(0x1000, false, pid);
     if (process == IntPtr.Zero) return false;
     try {
@@ -108,12 +98,10 @@ public static class CalicoFullscreenProbe {
     } catch { }
   }
 
-  // Ends this process if main stops asking for a long time (main itself is
-  // wedged). Managed code only: a timer callback cannot run PowerShell.
-  static System.Threading.Timer idle;
+  static Timer idle;
   public static void ArmWatchdog(int ms) {
     if (idle != null) idle.Dispose();
-    idle = new System.Threading.Timer(delegate { Environment.Exit(0); }, null, ms, System.Threading.Timeout.Infinite);
+    idle = new Timer(delegate { Environment.Exit(0); }, null, ms, Timeout.Infinite);
   }
 
   public static string Query(long petHwnd, int appPid) {
@@ -163,28 +151,37 @@ public static class CalicoFullscreenProbe {
       .Append(",\"width\":").Append(width).Append(",\"height\":").Append(height).Append("}");
     return sb.ToString();
   }
-}
-"@
 
-try {
-  [CalicoFullscreenProbe]::EnableDpiAwareness()
-  # armed before every blocking read: no question for a quarter of an hour ends the process
-  [CalicoFullscreenProbe]::ArmWatchdog(900000)
-  while ($null -ne ($line = [Console]::In.ReadLine())) {
-    $out = $null
+  public static int Main() {
     try {
-      $parts = $line.Trim() -split '\s+'
-      if ($parts.Length -ge 3 -and $parts[0] -eq 'q') {
-        $out = [CalicoFullscreenProbe]::Query([long]$parts[1], [int]$parts[2])
+      UTF8Encoding utf8 = new UTF8Encoding(false);
+      Console.InputEncoding = utf8;
+      Console.OutputEncoding = utf8;
+      EnableDpiAwareness();
+      ArmWatchdog(IdleWatchdogMs);
+      string line;
+      while ((line = Console.In.ReadLine()) != null) {
+        string output = null;
+        try {
+          string[] parts = line.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+          if (parts.Length >= 3 && parts[0] == "q") {
+            long hwnd;
+            int pid;
+            if (long.TryParse(parts[1], out hwnd) && int.TryParse(parts[2], out pid)) {
+              output = Query(hwnd, pid);
+            }
+          }
+        } catch {
+          output = null;
+        }
+        if (output == null) output = "{\"ok\":false}";
+        Console.Out.WriteLine(output);
+        Console.Out.Flush();
+        ArmWatchdog(IdleWatchdogMs);
       }
-    } catch { $out = $null }
-    if ($null -eq $out) { $out = '{"ok":false}' }
-    [Console]::Out.WriteLine($out)
-    [Console]::Out.Flush()
-    [CalicoFullscreenProbe]::ArmWatchdog(900000)
+    } catch {
+      // stdin gone or broken: nothing left to answer for
+    }
+    return 0;
   }
-} catch {
-  # stdin gone or broken: nothing left to answer for
-} finally {
-  exit 0
 }

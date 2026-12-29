@@ -1083,6 +1083,12 @@ input:focus-visible {
   font-size: 11.5px;
   color: var(--ink-muted);
 }
+.pomodoro-clock .pomodoro-completed {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
 .pomodoro-actions {
   display: inline-flex;
   gap: 8px;
